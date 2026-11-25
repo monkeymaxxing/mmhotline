@@ -370,6 +370,25 @@ func TestResolvedSOSNotificationUsesIncidentTriageReportTitle(t *testing.T) {
 		t.Fatalf("SOS alert page missing triage summary:\n%s", sosPage)
 	}
 
+	// A later non-resolved SOS repeat arriving AFTER the triage report must NOT
+	// inherit the older triage report and hide its own message.
+	r.at(t, 3*time.Minute)
+	laterRawSOS := "util01: disks/root_disk_usage failed at 99 percent"
+	laterSOS := admitSignedAlert(t, r.a, r.source, "sos", laterRawSOS, "util01-disk")
+	if laterSOS.IncidentID != sos.IncidentID {
+		t.Fatalf("later SOS incident = %q, want %q", laterSOS.IncidentID, sos.IncidentID)
+	}
+	laterSOSPage := r.get(t, "/alerts/"+laterSOS.ID)
+	if strings.Contains(laterSOSPage, `id="triage-agent-summary"`) {
+		t.Fatalf("later SOS after report unexpectedly inherited older triage summary:\n%s", laterSOSPage)
+	}
+	if !strings.Contains(laterSOSPage, "<h1>util01: Root disk usage failed at 99 percent</h1>") {
+		t.Fatalf("later SOS page missing its own humanized heading:\n%s", laterSOSPage)
+	}
+	if !strings.Contains(laterSOSPage, `<details class="more" open><summary>Full alert message</summary>`) {
+		t.Fatalf("later SOS page should keep Full alert message open:\n%s", laterSOSPage)
+	}
+
 	resolved := admitSignedAlert(t, r.a, r.source, "resolved-sos", rawBack, "util01-disk")
 	r.advance(2 * time.Minute)
 	backgroundRounds(t, r.a)

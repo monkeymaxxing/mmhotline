@@ -113,20 +113,23 @@ func triageSummariesForAlertsTx(ctx context.Context, tx *sql.Tx, alerts []Alert)
 	}
 
 	// 3. Fallback for remaining alerts attached to an SOS incident: latest
-	// triage_agent_report action on that incident_id.
-	incidentToAlertIDs := make(map[string][]string)
+	// triage_agent_report action on that incident_id. Only attach an incident's
+	// triage report to alerts that arrived at or before that report, or to
+	// resolved-* alerts explaining what just resolved. A later non-resolved
+	// alert (such as a worsening SOS repeat) keeps its own title and message.
+	incidentToAlerts := make(map[string][]Alert)
 	var incidentIDs []string
 	for _, e := range candidates {
 		if summaries[e.ID] != nil || e.IncidentID == "" {
 			continue
 		}
-		if _, seen := incidentToAlertIDs[e.IncidentID]; !seen {
+		if _, seen := incidentToAlerts[e.IncidentID]; !seen {
 			incidentIDs = append(incidentIDs, e.IncidentID)
 		}
-		incidentToAlertIDs[e.IncidentID] = append(incidentToAlertIDs[e.IncidentID], e.ID)
+		incidentToAlerts[e.IncidentID] = append(incidentToAlerts[e.IncidentID], e)
 	}
 	if len(incidentIDs) > 0 {
-		if err := readIncidentActionTriageSummaries(ctx, tx, incidentIDs, incidentToAlertIDs, summaries); err != nil {
+		if err := readIncidentActionTriageSummaries(ctx, tx, incidentIDs, incidentToAlerts, summaries); err != nil {
 			return nil, err
 		}
 	}
@@ -205,8 +208,8 @@ func scanAlertTriageSummaries(ctx context.Context, tx *sql.Tx, query string, arg
 	return errors.Join(rows.Err(), rows.Close())
 }
 
-func readIncidentActionTriageSummaries(ctx context.Context, tx *sql.Tx, incidentIDs []string, incidentToAlertIDs map[string][]string, out map[string]*triageSummary) error {
-	query := `SELECT ia.incident_id, ia.related_alert_id, COALESCE(ra.title, ''), COALESCE(NULLIF(ia.message, ''), COALESCE(ra.message, '')), COALESCE(ra.severity, ''), COALESCE(ra.received_at, ia.occurred_at), COALESCE(r.triage_session_id, '')
+func readIncidentActionTriageSummaries(ctx context.Context, tx *sql.Tx, incidentIDs []string, incidentToAlerts map[string][]Alert, out map[string]*triageSummary) error {
+	query := `SELECT ia.incident_id, ia.related_alert_id, COALESCE(ra.sequence, 0), COALESCE(ra.title, ''), COALESCE(NULLIF(ia.message, ''), COALESCE(ra.message, '')), COALESCE(ra.severity, ''), COALESCE(ra.received_at, ia.occurred_at), COALESCE(r.triage_session_id, '')
 FROM incident_actions ia
 LEFT JOIN alerts ra ON ra.id=ia.related_alert_id AND ia.related_alert_id!=''
 LEFT JOIN triage_agent_requests q ON q.report_alert_id=ia.related_alert_id AND ia.related_alert_id!=''
@@ -220,8 +223,8 @@ ORDER BY ia.id DESC`
 	seenIncident := make(map[string]bool, len(incidentIDs))
 	for rows.Next() {
 		var incidentID, reportAlertID, rawTitle, message, severity, sessionID string
-		var receivedAt int64
-		if err = rows.Scan(&incidentID, &reportAlertID, &rawTitle, &message, &severity, &receivedAt, &sessionID); err != nil {
+		var reportSequence, receivedAt int64
+		if err = rows.Scan(&incidentID, &reportAlertID, &reportSequence, &rawTitle, &message, &severity, &receivedAt, &sessionID); err != nil {
 			rows.Close()
 			return err
 		}
@@ -237,10 +240,16 @@ ORDER BY ia.id DESC`
 			ReportAlertID: reportAlertID,
 			SessionID:     sessionID,
 		}
-		for _, alertID := range incidentToAlertIDs[incidentID] {
-			if out[alertID] == nil {
-				out[alertID] = summary
+		for _, alert := range incidentToAlerts[incidentID] {
+			if out[alert.ID] != nil {
+				continue
 			}
+			if !strings.HasPrefix(alert.Severity, "resolved-") {
+				if (reportSequence > 0 && alert.Sequence > reportSequence) || alert.ReceivedAt.After(summary.ReceivedAt) {
+					continue
+				}
+			}
+			out[alert.ID] = summary
 		}
 	}
 	return errors.Join(rows.Err(), rows.Close())
