@@ -16,8 +16,9 @@ ask each person to sign in first. Then you open MMHotline on your phone.
 **Terms:**
 
 - **Cloudflare Access** is Cloudflare's sign-in gate for private web
-  applications. A person signs in with a one-time code sent by email, or
-  with the company's single sign-on, such as Google or GitHub.
+  applications. A person signs in with a passkey (Touch ID, Face ID, or a
+  security key), with a **One-time PIN** (a code sent by email), or with
+  the company's single sign-on, such as Google or GitHub.
 - A **Cloudflare Tunnel** carries requests for the host name to the
   server. Its connector, `cloudflared`, runs on the server and connects out
   to Cloudflare, so the server accepts no web connection from the
@@ -90,13 +91,17 @@ say what to create more than where to click.
 4. **Create the Access application.** Create a self-hosted Access
    application whose domain is `ops.example.com`, with an Allow policy
    that names your company, such as emails ending in `@example.com`, or a
-   group from your company's sign-in provider.
+   group from your company's sign-in provider. Turn on the **Passkeys**
+   and **One-time PIN** login methods for the application, and set its
+   **Session duration** to 30 days (`720h`). Cloudflare's default is 24
+   hours, which asks each person to sign in again every day, including on
+   a phone that wakes them for an SOS.
 
    **Check:** opening `https://ops.example.com` in a browser shows
    Cloudflare's sign-in page, not MMHotline.
 
    Reason: never use a rule that lets in everyone who signs in. With the
-   one-time email code, that is anyone with an email address, and only
+   One-time PIN, that is anyone with an email address, and only
    MMHotline's own check of the team's people would stand between the
    internet and its pages.
 

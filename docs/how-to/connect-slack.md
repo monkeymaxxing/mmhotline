@@ -105,7 +105,7 @@ not wake anyone: use [Pushover](connect-pushover.md) or
    shows the new contact method:
 
    ```text
-   Contact method type: slack_message. Sends to: Slack direct messages with UBARBARA in Acme. Alert severities: info,sos,warn.
+   Contact method type: slack_message. Sends to: Slack direct messages with UBARBARA in Acme. Alert severities: sos,warn.
    ```
 
    The code works once, for 15 minutes. Connecting also tells MMHotline

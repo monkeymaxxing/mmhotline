@@ -43,7 +43,11 @@ On **Contact methods**, each of your contact methods has a card:
 
 - **Alerts to send through the contact method:** tick SOS, Warning, and
   Info as you want them, and choose the card's save button. The add forms
-  have the same boxes.
+  have the same boxes. A new contact method of your own starts with SOS and
+  Warning ticked, so your phone and inbox stay quiet for routine Info
+  alerts until you tick Info. A phone call starts with SOS only. A chat
+  shared with the team, and an outgoing webhook, start with all three. Every
+  alert, Info included, stays listed on **Alerts** in the menu.
 - **Send even when ...:** for Pushover and phone calls, **Send even when
   I'm unavailable**; team mute always stops these two. For email, chat,
   and webhooks, **Send even when I'm unavailable or the team is muted**, ticked

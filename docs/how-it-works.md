@@ -336,6 +336,10 @@ or Telegram, with the team's own account.
 
 - **Why the team's own accounts:** MMHotline runs no hosted service, and
   the team's alerts go only to services the team chose.
+- **Which alerts a new contact method gets:** SOS and Warning for a
+  person's own contact method, so Info stays quiet until the person turns
+  Info on. A phone call gets SOS only. A chat shared with the team, and
+  an outgoing webhook, get SOS, Warning, and Info.
 - **Only two types wake a sleeping person:** a Pushover notification and an
   automated voice call that get SOS alerts. Team mute stops exactly these
   two.
@@ -417,6 +421,13 @@ Codex. MMHotline gives it the Warning and SOS alerts first, in a **triage
 session**, so it can find and often fix the cause before anyone is woken.
 An SOS waits a few minutes for it; then MMHotline wakes the person on call
 as usual. A person can press **Take over from the agent** at any time.
+
+When the agent has reported on an alert, the **Alerts** page and the
+alert's own page lead with the agent's plain-English headline, marked
+**Explained by triage agent**. The alert's own page also shows the agent's
+full report. Before any report, MMHotline turns a raw check name such as
+`disks/root_disk_usage` into plain words, here "Root disk usage". The
+sender's original title stays visible under the plain-English one.
 
 The agent runs inside a fence:
 

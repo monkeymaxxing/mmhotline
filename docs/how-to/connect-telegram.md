@@ -83,7 +83,7 @@ that.
    shows the new contact method:
 
    ```text
-   Contact method type: telegram_message. Sends to: Telegram chat with Carlos. Alert severities: info,sos,warn.
+   Contact method type: telegram_message. Sends to: Telegram chat with Carlos. Alert severities: sos,warn.
    ```
 
    The link works once, for 15 minutes. Connecting also tells MMHotline

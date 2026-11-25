@@ -35,7 +35,9 @@ and [Mute the team](../how-to/mute-the-team.md) say.
 
 Useful information that needs nobody now, such as "Monitoring connected".
 
-- Goes to every contact method on the team that is subscribed to Info.
+- Goes to every contact method on the team that is subscribed to Info. A
+  new contact method of a person is not subscribed to Info until the
+  person ticks it. The alert stays listed on **Alerts** in the menu.
 - Never starts or joins a triage session.
 
 ### warn

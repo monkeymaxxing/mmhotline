@@ -126,7 +126,7 @@ mmhotline version
 ```
 
 ```text
-mmhotline 0.1.0 (COMMIT, linux/amd64, modified=false)
+mmhotline 0.8.1 (COMMIT, linux/amd64, modified=false)
 ```
 
 - `COMMIT` stands for the full hash of the commit the program was built
@@ -1655,7 +1655,7 @@ sudo mmhotline contact-methods list --sign-in-email-address barbara@example.com
 
 ```text
 Contact method fe9d9b2757973d600bf0142391667e35 belongs to barbara@example.com.
-Contact method type: email. Sends to: barbara@example.com. Alert severities: info,sos,warn.
+Contact method type: email. Sends to: barbara@example.com. Alert severities: sos,warn.
 Send while unavailable or muted: true. Last test message: accepted (queued at 2026-11-15T05:41:53Z).
 Listed 1 contact method.
 ```
@@ -1800,7 +1800,7 @@ sudo mmhotline contact-methods send-test --contact-method-id 2c35b3af0c71bc6da2e
 
 ```text
 Contact method 2c35b3af0c71bc6da2ea6e1c9cd3ce59 belongs to barbara@example.com.
-Contact method type: pushover_notification. Sends to: FakePushoverPersonalUserKey001. Alert severities: info,sos,warn.
+Contact method type: pushover_notification. Sends to: FakePushoverPersonalUserKey001. Alert severities: sos,warn.
 Send while unavailable or muted: false. Last test message: queued (queued at 2026-11-15T05:08:44Z).
 Emergency test: not yet acknowledged. Run `sudo mmhotline incidents send-test-sos --sign-in-email-address barbara@example.com` to check that an SOS wakes this phone.
 Test message queued; inspect the last test result for delivery.
