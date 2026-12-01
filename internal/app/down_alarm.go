@@ -76,6 +76,10 @@ const (
 	// downAlarmRoundInterval is how soon a change of who is on call, or of
 	// their contact methods, reaches the MMHotline-down alarm.
 	downAlarmRoundInterval = 5 * time.Second
+	// downAlarmTestTimeLimit bounds the server-owned context for a down-alarm
+	// test send and its Pushover emergency repeat cancellation after the
+	// caller has authorized the test.
+	downAlarmTestTimeLimit = 2 * time.Minute
 	// After 10 minutes of failed check-ins, the team gets a warn alert:
 	// without check-ins, the MMHotline-down alarm sends its held messages once, as for
 	// an outage, and then nothing more if MMHotline itself goes down.
@@ -652,6 +656,13 @@ func (a *App) RunDownAlarm(ctx context.Context, report func(error)) {
 
 // downAlarmRound is one visit of the check-in loop.
 func (a *App) downAlarmRound(ctx context.Context, report func(error)) {
+	_ = a.runDownAlarmRound(ctx, false, report)
+}
+
+// runDownAlarmRound performs one check-in round. When forceCheckIn is true, it
+// always sends a fresh check-in with the current recipients and returns an
+// error if the check-in fails or is withheld.
+func (a *App) runDownAlarmRound(ctx context.Context, forceCheckIn bool, report func(error)) error {
 	a.downAlarm.checkingIn.Lock()
 	defer a.downAlarm.checkingIn.Unlock()
 	now := a.Now().UTC()
@@ -669,10 +680,13 @@ func (a *App) downAlarmRound(ctx context.Context, report func(error)) {
 	})
 	if err != nil {
 		report(fmt.Errorf("MMHotline-down alarm: %w", err))
-		return
+		return err
 	}
 	if !found {
-		return
+		if forceCheckIn {
+			return fmt.Errorf("%w: the MMHotline-down alarm is not set up", ErrConflict)
+		}
+		return nil
 	}
 	a.noticeDownAlarmUnreached(ctx, unreached, now, report)
 	if setup.uploadedWorkerSHA256 != downalarm.WorkerDigest() {
@@ -680,29 +694,32 @@ func (a *App) downAlarmRound(ctx context.Context, report func(error)) {
 	}
 	digest := heldDigest(held)
 	a.downAlarm.mu.Lock()
-	due := now.Sub(a.downAlarm.lastAttemptAt) >= downAlarmCheckInInterval || digest != a.downAlarm.lastAttemptedDigest
+	due := forceCheckIn || now.Sub(a.downAlarm.lastAttemptAt) >= downAlarmCheckInInterval || digest != a.downAlarm.lastAttemptedDigest
 	if due {
 		a.downAlarm.lastAttemptAt, a.downAlarm.lastAttemptedDigest = now, digest
 	}
 	a.downAlarm.mu.Unlock()
 	if !due {
-		return
+		return nil
 	}
 	// A check-in says that MMHotline sends its alerts. While the background
 	// loop, which sends them, fails or hangs, MMHotline stops checking in on
 	// purpose, so the MMHotline-down alarm wakes the person on call.
 	if upToDate := a.teamDeadline.backgroundUpToDateAt(now); now.Sub(upToDate) > downAlarmBackgroundStaleAfter {
-		a.downAlarmCheckInFailed(ctx, setup, fmt.Errorf("MMHotline stopped checking in on purpose: its background work, which sends alerts, has not finished a round since %s, so the MMHotline-down alarm wakes the person on call", displayTime(upToDate)), now, report)
-		return
+		staleErr := fmt.Errorf("MMHotline stopped checking in on purpose: its background work, which sends alerts, has not finished a round since %s, so the MMHotline-down alarm wakes the person on call", displayTime(upToDate))
+		a.downAlarmCheckInFailed(ctx, setup, staleErr, now, report)
+		return staleErr
 	}
 	answer, err := a.downAlarmClient(setup).CheckIn(ctx, heldMessagesOf(held))
 	if err != nil {
 		a.downAlarmCheckInFailed(ctx, setup, err, now, report)
-		return
+		return err
 	}
 	if err := a.downAlarmCheckInAccepted(ctx, setup, answer, now, report); err != nil {
 		report(fmt.Errorf("MMHotline-down alarm: %w", err))
+		return err
 	}
+	return nil
 }
 
 // noticeDownAlarmUnreached tells the administrators, with one warn alert, whom
@@ -996,47 +1013,63 @@ func (a *App) SendDownAlarmTest(ctx context.Context, p Principal) (DownAlarmView
 			return DownAlarmView{}, err
 		}
 	}
-	// The test goes to the held messages of the last check-in, made now.
-	a.downAlarm.mu.Lock()
-	a.downAlarm.lastAttemptAt = time.Time{}
-	a.downAlarm.mu.Unlock()
-	a.downAlarmRound(ctx, func(error) {})
-	tests, err := a.downAlarmClient(setup).SendTest(ctx)
+	// Require an accepted check-in for the current recipients before asking
+	// the Worker to send tests, so a failed or withheld check-in never tests
+	// stale recipients.
+	if err := a.runDownAlarmRound(ctx, true, func(error) {}); err != nil {
+		return DownAlarmView{}, fmt.Errorf("%w: the MMHotline-down alarm could not check in before testing: %s", ErrConflict, err)
+	}
+	// Once authorized and checked in, run the Worker test send and Pushover
+	// emergency repeat cancellation under a bounded server-owned context so
+	// a browser disconnect or CLI timeout cannot leave Pushover repeating.
+	workCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), downAlarmTestTimeLimit)
+	defer cancel()
+	pushover, _ := a.configuredContactMethodTypes()["pushover_notification"].(*PushoverNotificationContactMethodType)
+	tests, err := a.downAlarmClient(setup).SendTest(workCtx)
 	if err != nil {
 		return DownAlarmView{}, fmt.Errorf("%w: the MMHotline-down alarm could not send the test: %s", ErrConflict, err)
 	}
-	view, err := a.DownAlarm(ctx, p)
+	// Prove and cancel every returned Pushover emergency receipt concurrently
+	// right away, before touching the database, so a busy SQLite connection or
+	// a mid-test member removal can never delay or skip repeat cancellation.
+	type receiptProof struct{ outcome, problem string }
+	proofs := make([]receiptProof, len(tests))
+	var cancelGroup sync.WaitGroup
+	for index, test := range tests {
+		if test.SendOutcome != "delivered" || test.PushoverReceipt == "" {
+			continue
+		}
+		if pushover == nil {
+			proofs[index] = receiptProof{pushoverReceiptRefused, "Pushover is not set up"}
+			continue
+		}
+		cancelGroup.Add(1)
+		go func(i int, receipt string) {
+			defer cancelGroup.Done()
+			proofs[i].outcome, proofs[i].problem = pushover.proveEmergencyAndCancelIt(workCtx, receipt)
+		}(index, test.PushoverReceipt)
+	}
+	cancelGroup.Wait()
+	view, err := a.DownAlarm(workCtx, p)
 	if err != nil {
 		return view, err
 	}
-	var pushoverTests []bool
-	err = a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
-		for _, test := range tests {
-			send := downAlarmSendView(ctx, tx, downalarm.Send{HeldMessageID: test.HeldMessageID, SendOutcome: test.SendOutcome, HTTPStatusCode: test.HTTPStatusCode})
+	err = a.Store.WithTransaction(workCtx, func(tx *sql.Tx) error {
+		for index, test := range tests {
+			send := downAlarmSendView(workCtx, tx, downalarm.Send{HeldMessageID: test.HeldMessageID, SendOutcome: test.SendOutcome, HTTPStatusCode: test.HTTPStatusCode})
+			if test.SendOutcome == "delivered" && downAlarmHeldMessageIsPushover(workCtx, tx, test.HeldMessageID) {
+				send.PushoverReceipt = test.PushoverReceipt
+				if test.PushoverReceipt == "" {
+					send.PushoverReceiptOutcome = pushoverReceiptMissing
+				} else {
+					send.PushoverReceiptOutcome, send.PushoverReceiptProblem = proofs[index].outcome, proofs[index].problem
+				}
+			}
 			view.TestSends = append(view.TestSends, send)
-			pushoverTests = append(pushoverTests, test.SendOutcome == "delivered" && downAlarmHeldMessageIsPushover(ctx, tx, test.HeldMessageID))
 		}
 		return nil
 	})
-	if err != nil {
-		return view, err
-	}
-	// Pushover's receipt proves the notification: read it, then cancel the
-	// repeats. A voice call has no receipt and keeps today's test.
-	pushover, _ := a.configuredContactMethodTypes()["pushover_notification"].(*PushoverNotificationContactMethodType)
-	for index, test := range tests {
-		if !pushoverTests[index] {
-			continue
-		}
-		send := &view.TestSends[index]
-		send.PushoverReceipt = test.PushoverReceipt
-		if pushover == nil {
-			send.PushoverReceiptOutcome, send.PushoverReceiptProblem = pushoverReceiptRefused, "Pushover is not set up"
-			continue
-		}
-		send.PushoverReceiptOutcome, send.PushoverReceiptProblem = pushover.proveEmergencyAndCancelIt(ctx, test.PushoverReceipt)
-	}
-	return view, nil
+	return view, err
 }
 
 func downAlarmHeldMessageIsPushover(ctx context.Context, tx *sql.Tx, heldMessageID string) bool {

@@ -338,6 +338,7 @@ func (a *App) decideCommitReview(run *triageAgentActiveRun, request triageagent.
 	}
 	ctx := context.WithoutCancel(run.ctx)
 	var review CommitReview
+	var lockOut lockOutLookInATransaction
 	err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
 		reviews, err := readCommitReviews(ctx, tx, `c.commit_id=?`, request.CommitID)
 		if err != nil {
@@ -367,6 +368,11 @@ func (a *App) decideCommitReview(run *triageAgentActiveRun, request triageagent.
 			_, err := tx.ExecContext(ctx, `UPDATE triage_agent_refused_commits SET alert_sent='triage_agent_report' WHERE commit_id=?`, review.ID)
 			return err
 		}
+		// A lock-out that began while the commit review was in flight must
+		// prevent recording any commit trust.
+		if a.lookForALockOutInATransaction(&lockOut) {
+			return errEveryoneLockedOut
+		}
 		if err := a.markCommitReviewedTx(ctx, tx, commitReviewer{triageAgentRunID: run.id}, review); err != nil {
 			return err
 		}
@@ -379,7 +385,11 @@ func (a *App) decideCommitReview(run *triageAgentActiveRun, request triageagent.
 		}
 		return RecordSystemAlert(ctx, tx, "triage_agent", "", "info", title, triageAgentReportMessage(request.ReportText+"\n\nThe commit: "+link), a.Now())
 	})
+	a.actOnALockOutLook(lockOut.lockedOut, lockOut.changed)
 	if err != nil {
+		if errors.Is(err, errEveryoneLockedOut) {
+			return refused(errEveryoneLockedOut.Error())
+		}
 		var refusedBecause commitReviewRefusal
 		if errors.As(err, &refusedBecause) {
 			return refused(string(refusedBecause))

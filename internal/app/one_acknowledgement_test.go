@@ -162,6 +162,73 @@ func TestOnlyAnAcknowledgedTestSOSOfTheOwnKeyProvesThePhoneWakes(t *testing.T) {
 			}
 		}
 	})
+	// Editing only subscriptions preserves emergency-test proof; editing the
+	// Pushover key or device name in place resets proof so a fresh emergency
+	// test is required (for both test-SOS and legacy contact_method_test proofs).
+	t.Run("subscription edits preserve proof while key or device edits reset it", func(t *testing.T) {
+		r := newTriageHoldRig(t)
+		ctx := context.Background()
+		email := r.s.Principal.SignInEmailAddress
+		id := r.sendTestSOS(t)
+		backgroundRounds(t, r.a)
+		acknowledge(r, id, fakesendingservices.PushoverUserKey)
+		if proved(r, email).IsZero() {
+			t.Fatal("expected proof after acknowledging test SOS")
+		}
+		owner, err := r.a.CurrentMember(ctx, r.s.Principal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		methods, err := r.a.ContactMethods(ctx, r.s.Principal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var pushover ContactMethod
+		for _, m := range methods {
+			if m.ContactMethodType == "pushover_notification" && m.MemberID == owner.ID {
+				pushover = m
+			}
+		}
+		// Subscription-only edit keeps proof.
+		pushover, err = r.a.SaveContactMethod(ctx, r.s.Principal, ContactMethodInput{ID: pushover.ID, ExpectedRevision: pushover.Revision, ContactMethodType: "pushover_notification", Fields: map[string]string{"pushover_user_key": fakesendingservices.PushoverUserKey}, Subscriptions: []string{"sos", "warn", "info"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if proved(r, email).IsZero() {
+			t.Fatal("subscription-only edit cleared emergency-test proof")
+		}
+		// Device name edit resets proof.
+		pushover, err = r.a.SaveContactMethod(ctx, r.s.Principal, ContactMethodInput{ID: pushover.ID, ExpectedRevision: pushover.Revision, ContactMethodType: "pushover_notification", Fields: map[string]string{"pushover_user_key": fakesendingservices.PushoverUserKey, "pushover_device_name": "tablet"}, Subscriptions: []string{"sos", "warn", "info"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !proved(r, email).IsZero() {
+			t.Fatal("device name edit kept stale emergency-test proof")
+		}
+
+		// Legacy contact_method_test proof also follows revision changes.
+		legacy := newPushoverRig(t)
+		c := legacy.add(t, fakesendingservices.PushoverUserKey)
+		if _, err := legacy.a.Store.db.Exec(`INSERT INTO pushover_receipts(delivery_id,receipt,state) SELECT id,'legacy','acknowledged' FROM deliveries WHERE purpose='contact_method_test'`); err != nil {
+			t.Fatal(err)
+		}
+		if listedMethod(t, legacy).EmergencyTestAcknowledgedAt.IsZero() {
+			t.Fatal("expected legacy proof")
+		}
+		c, err = legacy.a.SaveContactMethod(ctx, legacy.principal, ContactMethodInput{ID: c.ID, ExpectedRevision: c.Revision, ContactMethodType: "pushover_notification", Fields: map[string]string{"pushover_user_key": fakesendingservices.PushoverUserKey}, Subscriptions: []string{"sos", "warn"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if listedMethod(t, legacy).EmergencyTestAcknowledgedAt.IsZero() {
+			t.Fatal("subscription-only edit cleared legacy emergency-test proof")
+		}
+		if _, err = legacy.a.SaveContactMethod(ctx, legacy.principal, ContactMethodInput{ID: c.ID, ExpectedRevision: c.Revision, ContactMethodType: "pushover_notification", Fields: map[string]string{"pushover_user_key": fakesendingservices.PushoverOtherUserKey}, Subscriptions: []string{"sos", "warn"}}); err != nil {
+			t.Fatal(err)
+		}
+		if !listedMethod(t, legacy).EmergencyTestAcknowledgedAt.IsZero() {
+			t.Fatal("key edit kept stale legacy emergency-test proof")
+		}
+	})
 }
 
 // A test SOS for one person goes to that person alone, though they are not on

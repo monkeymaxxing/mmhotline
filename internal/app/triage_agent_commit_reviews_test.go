@@ -256,8 +256,10 @@ func TestAgentReceivesAndKeepsCommitRefusal(t *testing.T) {
 	a := actThenReportApp(t)
 	records := t.TempDir()
 	run := prepareSystemsRepositoryRunWithRunMMX(t, a, fakeRunMMX(records, "exit 0\n"), requestFreeDiskSpace+codexFinishes)
+	directory := filepath.Join(a.Store.Dir, "systems_repository")
+	trusted := testGit(t, directory, "rev-parse", "HEAD")
 	commit := commitOutsideAgentFolders(t, a)
-	testGit(t, filepath.Join(a.Store.Dir, "systems_repository"), "push", "--quiet", "origin", "main")
+	testGit(t, directory, "reset", "--quiet", "--hard", trusted)
 	run.start(t)
 	run.wait(t)
 	answer, exit := run.commandResult(t, "playbook")
@@ -286,7 +288,7 @@ func TestARunStartsFromTheTrustedCommitWhileACommitWaits(t *testing.T) {
 	directory := filepath.Join(a.Store.Dir, "systems_repository")
 	trusted := testGit(t, directory, "rev-parse", "HEAD")
 	waiting := commitInCopy(t, a, "unsigned", "triage_agent_rules.md")
-	testGit(t, directory, "push", "--quiet", "origin", "main")
+	testGit(t, directory, "reset", "--quiet", "--hard", trusted)
 	run.start(t)
 	run.wait(t)
 	if files := readTestFile(t, filepath.Join(run.agentHome, "files-at-start")); strings.Contains(files, "triage_agent_rules.md") || !strings.Contains(files, "README.md") {
@@ -666,5 +668,96 @@ func TestTriageAgentViewShowsTheAppliedCommitSigningPublicKey(t *testing.T) {
 	view, err = a.TriageAgentState(t.Context(), Principal{UnixUser: "administrator"})
 	if err != nil || view.CommitSigningPublicKey != "" {
 		t.Fatalf("key after removal %q, %v", view.CommitSigningPublicKey, err)
+	}
+}
+
+// When MMHotline's copy HEAD is already ahead of the trusted commit (for
+// example after cloning an unreviewed tip), starting a triage run refuses
+// without resetting HEAD backward, and RunPlaybook also refuses even if origin
+// is later rewound to the earlier trusted commit.
+func TestRunStartAndMMXRefuseCheckoutAheadOfTrustedCommit(t *testing.T) {
+	parallelStartingProcesses(t)
+	a := foundationApp(t)
+	records := t.TempDir()
+	commitRunMMXInCopy(t, a, fakeRunMMX(records, "exit 0\n"))
+	directory := filepath.Join(a.Store.Dir, "systems_repository")
+	trusted := testGit(t, directory, "rev-parse", "HEAD")
+	unreviewed := commitInCopy(t, a, "unsigned", "roles/unreviewed.yml")
+
+	// 1. Run start refuses when HEAD is ahead of the trusted commit, and
+	// preserves HEAD without resetting backward.
+	if _, _, err := a.trustedRunBase(t.Context()); !errors.Is(err, systemsrepository.ErrCheckoutAheadOfTrustedCommit) {
+		t.Fatalf("trustedRunBase with HEAD ahead of trusted: %v", err)
+	}
+	if head := testGit(t, directory, "rev-parse", "HEAD"); head != unreviewed {
+		t.Fatalf("HEAD moved back to %s, want %s preserved", head, unreviewed)
+	}
+
+	// 2. Judging a playbook via DecidePlaybookRun refuses before running
+	// mmx explain when HEAD is ahead of the trusted commit.
+	mmxExplainCalls := installFakeMMX(t, a, map[string]string{"2026-11-03_free_disk_space_on_app002": freeDiskSpaceExplained})
+	if decision := a.DecidePlaybookRun(t.Context(), mmxRunRequest(t, a, "00000000000000b1")); decision.Outcome != triageagent.Refused || !strings.Contains(decision.Message, "ahead of or diverged from the trusted commit") {
+		t.Fatalf("DecidePlaybookRun with unreviewed HEAD: %+v", decision)
+	}
+	if calls, err := os.ReadFile(mmxExplainCalls); err == nil && len(calls) > 0 {
+		t.Fatalf("mmx explain ran on unreviewed HEAD: %q", calls)
+	}
+
+	// 3. Even if origin is rewound back to trusted (whether HEAD was signed or
+	// unsigned), UpdateFromOrigin, checkCommitsForCommand, DecidePlaybookRun
+	// (mmx explain), and RunPlaybook all refuse and preserve HEAD without
+	// resetting backward.
+	origin := testGit(t, directory, "remote", "get-url", "origin")
+	testGit(t, origin, "update-ref", "refs/heads/main", trusted)
+	if _, err := systemsrepository.UpdateFromOrigin(t.Context(), directory, a.trustedCommit(nil)); !errors.Is(err, systemsrepository.ErrLocalCommitsMissingFromOrigin) {
+		t.Fatalf("UpdateFromOrigin after origin rewind: %v", err)
+	}
+	if _, err := a.checkCommitsForCommand(t.Context(), unreviewed); !errors.Is(err, systemsrepository.ErrLocalCommitsMissingFromOrigin) {
+		t.Fatalf("checkCommitsForCommand after origin rewind should refuse with ErrLocalCommitsMissingFromOrigin, got: %v", err)
+	}
+	if decision := a.DecidePlaybookRun(t.Context(), mmxRunRequest(t, a, "00000000000000b3")); decision.Outcome != triageagent.Refused || !strings.Contains(decision.Message, "missing from origin") {
+		t.Fatalf("DecidePlaybookRun after origin rewind: %+v", decision)
+	}
+	if calls, err := os.ReadFile(mmxExplainCalls); err == nil && len(calls) > 0 {
+		t.Fatalf("mmx explain ran after origin rewind: %q", calls)
+	}
+	decision := a.RunPlaybook(t.Context(), mmxRunRequest(t, a, "00000000000000b2"), unreviewed)
+	if decision.Outcome != triageagent.Refused || !strings.Contains(decision.Message, "ahead of or diverged from the trusted commit") {
+		t.Fatalf("RunPlaybook after origin rewind: %+v", decision)
+	}
+	if _, err := os.Stat(filepath.Join(records, "arguments")); !os.IsNotExist(err) {
+		t.Fatalf("MMX ran on unreviewed commit: %v", err)
+	}
+	if head := testGit(t, directory, "rev-parse", "HEAD"); head != unreviewed {
+		t.Fatalf("HEAD moved back to %s after RunPlaybook, want %s preserved", head, unreviewed)
+	}
+}
+
+// When the copy is checked out at an unreviewed commit B descending from A and
+// root runs commit-reviews trust-through A, trust for A succeeds and returns
+// HTTP 200 reporting both that A is trusted and that the checkout is still
+// ahead awaiting review (without resetting HEAD back).
+func TestTrustThroughSucceedsAndReportsWhenCheckoutRemainsAhead(t *testing.T) {
+	parallelStartingProcesses(t)
+	a := foundationApp(t)
+	commitRunMMXInCopy(t, a, "")
+	directory := filepath.Join(a.Store.Dir, "systems_repository")
+	commitA := commitInCopy(t, a, "unknown", "roles/a.yml")
+	commitB := commitInCopy(t, a, "unsigned", "roles/b.yml")
+
+	result, raw := commandRequest(t, a, CommandRequest{
+		Group:         "commit-reviews",
+		Action:        "trust-through",
+		CommitReviews: CommitReviewsCommandRequest{CommitID: commitA},
+	}, 200)
+	if result.CommitCheck == nil || result.CommitCheck.TrustedThroughCommitID != commitA {
+		t.Fatalf("trust-through A: %s", raw)
+	}
+	text := result.Text()
+	if !strings.Contains(text, "Marked every commit through "+commitA[:7]+" trusted") || !strings.Contains(text, "still checked out at a commit ahead of the trusted commit") {
+		t.Fatalf("expected both trust success and checkout-ahead note:\n%s", text)
+	}
+	if head := testGit(t, directory, "rev-parse", "HEAD"); head != commitB {
+		t.Fatalf("HEAD moved back to %s, want %s preserved", head, commitB)
 	}
 }

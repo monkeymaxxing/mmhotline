@@ -676,3 +676,60 @@ func TestTheEndMessageSkipsTheOneAMinuteGrouping(t *testing.T) {
 	}
 	t.Fatal("the end message waited for the one-a-minute grouping")
 }
+
+// When two SOS incidents are held by one server replacement and the newest SOS
+// resolves first, the replacement stays active while the older held SOS still
+// waits so a playbook failure still wakes the person on call early; once the
+// last held SOS resolves, the replacement ends cleanly.
+func TestMultiSOSServerReplacementEndsOnlyWhenLastHeldSOSResolves(t *testing.T) {
+	t.Run("failure wakes remaining older SOS after newest resolves", func(t *testing.T) {
+		parallelStartingProcesses(t)
+		r := replacementRig(t, true)
+		sos1, _, _, ask := replacementSession(t, r)
+		sos2 := admitSignedAlert(t, r.a, r.source, "sos", "The shop behind db02 is down", "shop")
+		r.at(t, time.Minute)
+		if answer := ask(replaceFailedServers); answer.Outcome != triageagent.RanAndSucceeded {
+			t.Fatalf("replace_failed_servers: %+v", answer)
+		}
+		// Resolve the newest SOS first (the one recorded in server_replacements.incident_id).
+		admitSignedAlert(t, r.a, r.source, "resolved-sos", "The shop answers again", "shop")
+		r.at(t, 2*time.Minute)
+		if r.woken(sos1.IncidentID) || r.woken(sos2.IncidentID) {
+			t.Fatal("woken before any failure")
+		}
+		var endedAt int64
+		if err := r.a.Store.db.QueryRow(`SELECT ended_at FROM server_replacements ORDER BY id DESC LIMIT 1`).Scan(&endedAt); err != nil || endedAt != 0 {
+			t.Fatalf("replacement ended prematurely with sos1 still waiting: ended_at=%d err=%v", endedAt, err)
+		}
+		// Now fail a follow-up playbook in the session: sos1 must wake early!
+		ask(listedEveryServer)
+		r.at(t, 2*time.Minute+time.Second)
+		if !r.woken(sos1.IncidentID) {
+			t.Fatal("older held SOS did not wake early when replacement playbook failed after newest SOS resolved")
+		}
+	})
+
+	t.Run("resolving the last held SOS closes the replacement cleanly", func(t *testing.T) {
+		parallelStartingProcesses(t)
+		r := replacementRig(t, false)
+		_, _, _, ask := replacementSession(t, r)
+		admitSignedAlert(t, r.a, r.source, "sos", "The shop behind db02 is down", "shop")
+		r.at(t, time.Minute)
+		if answer := ask(replaceFailedServers); answer.Outcome != triageagent.RanAndSucceeded {
+			t.Fatalf("replace_failed_servers: %+v", answer)
+		}
+		// Resolve newest first -> still open.
+		admitSignedAlert(t, r.a, r.source, "resolved-sos", "The shop answers again", "shop")
+		r.at(t, 2*time.Minute)
+		var endedAt int64
+		if err := r.a.Store.db.QueryRow(`SELECT ended_at FROM server_replacements ORDER BY id DESC LIMIT 1`).Scan(&endedAt); err != nil || endedAt != 0 {
+			t.Fatalf("expected replacement active while sos1 waits: ended_at=%d err=%v", endedAt, err)
+		}
+		// Resolve older last -> replacement ends cleanly.
+		admitSignedAlert(t, r.a, r.source, "resolved-sos", "The server db02 answers again", "db02")
+		r.at(t, 3*time.Minute)
+		if err := r.a.Store.db.QueryRow(`SELECT ended_at FROM server_replacements ORDER BY id DESC LIMIT 1`).Scan(&endedAt); err != nil || endedAt == 0 {
+			t.Fatalf("expected replacement to end after last held SOS resolved: ended_at=%d err=%v", endedAt, err)
+		}
+	})
+}

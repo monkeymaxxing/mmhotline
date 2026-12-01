@@ -315,12 +315,19 @@ func serverReplacementWakeMessage(ctx context.Context, tx *sql.Tx, i Incident, w
 	return message + "\n\n" + i.Message, nil
 }
 
-// endServerReplacementOfResolvedIncident ends the replacement whose START
-// warn was about the incident that resolved: the outage it fixed is over.
-// Otherwise the replacement would count as in progress until its limit, and
-// another server that fails soon after, in the same session, would get no
-// wait of its own and wake the person at the ordinary wait.
+// endServerReplacementOfResolvedIncident ends the active replacement when a
+// held SOS resolves and no other open incident held by that replacement still
+// waits in the triage-agent step. While another held SOS still waits, the
+// replacement stays active so a playbook failure still wakes the person on
+// call early; once the last held SOS resolves, the replacement ends cleanly.
 func endServerReplacementOfResolvedIncident(ctx context.Context, tx *sql.Tx, incidentID string, at time.Time) error {
-	_, err := tx.ExecContext(ctx, `UPDATE server_replacements SET ended_at=? WHERE incident_id=? AND ended_at=0`, at.Unix(), incidentID)
+	held, err := wasHeldForAServerReplacement(ctx, tx, incidentID)
+	if err != nil || !held {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE server_replacements SET ended_at=? WHERE ended_at=0 AND NOT EXISTS(
+SELECT 1 FROM incidents i
+ JOIN incident_actions a ON a.incident_id=i.id AND a.kind=? AND a.occurred_at>=server_replacements.started_at
+ WHERE i.status='open' AND i.step=?)`, at.Unix(), heldForAServerReplacement, triageAgentStep)
 	return err
 }

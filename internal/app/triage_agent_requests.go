@@ -214,8 +214,13 @@ func (a *App) decideTriageAgentRequest(run *triageAgentActiveRun, requestID stri
 		// run would then find newer commits and ask a person again. Bringing
 		// the checkout forward to the trusted commit first judges the request
 		// where it runs. A fetch that fails leaves the checkout as it was;
-		// the run fetches again and reports the failure then.
-		_, _ = systemsrepository.UpdateFromOrigin(run.ctx, filepath.Join(a.Store.Dir, systemsrepository.DirectoryName), a.trustedCommit(nil))
+		// the run fetches again and reports the failure then. When HEAD is
+		// already ahead of the trusted commit, refuse immediately so judging
+		// cannot read unreviewed files from the working tree.
+		if _, err := systemsrepository.UpdateFromOrigin(run.ctx, filepath.Join(a.Store.Dir, systemsrepository.DirectoryName), a.trustedCommit(nil)); errors.Is(err, systemsrepository.ErrCheckoutAheadOfTrustedCommit) || errors.Is(err, systemsrepository.ErrLocalCommitsMissingFromOrigin) {
+			answer.Outcome, answer.Message = triageagent.Refused, "MMHotline did not run "+playbook+": "+err.Error()+"."
+			return answer
+		}
 	}
 	decision := a.triageAgent.playbookRuns.DecidePlaybookRun(run.ctx, TriageAgentPlaybookRunRequest{RunID: run.id, RequestID: requestID, Playbook: request.Playbook, Inventory: request.Inventory})
 	answer.Outcome, answer.Message = decision.Outcome, decision.Message

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"mmhotline/internal/fakesendingservices"
 )
 
 func TestSOSIsNeverLimitedByRate(t *testing.T) {
@@ -472,5 +474,201 @@ func TestAnSOSCannotTakeAnAlertSourcePastItsShareOnTopOfEarlierOnes(t *testing.T
 	}
 	if w := intakeHTTP(a, p, s, `{"sender_alert_id":"on-top","sender_incident_key":"db04","severity":"sos","title":"db04 stopped answering","message":""}`, a.Now()); w.Code != 429 {
 		t.Fatalf("an SOS that would take the alert source past its share: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// When the ordinary part of the delivery queue (9,000 pending deliveries) is
+// full, SOS escalation, manual escalation, Pushover claim acknowledgement,
+// incident resolution, coverage handoff and expiry, unmuting, and check-in SOS
+// all still commit instead of rolling back on secondary non-SOS notices.
+func TestFullOrdinaryDeliveryQueueDoesNotBlockSOSOperations(t *testing.T) {
+	t.Parallel()
+	r := newPushoverRig(t)
+	ctx := context.Background()
+	a, p := r.a, r.principal
+	owner, err := a.CurrentMember(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondPrincipal, second := addMember(t, a, "Backup", RoleMember)
+	pushoverContact := r.add(t, fakesendingservices.PushoverUserKey)
+	if _, err := a.SaveContactMethod(ctx, secondPrincipal, ContactMethodInput{ContactMethodType: "pushover_notification", Fields: map[string]string{"pushover_user_key": fakesendingservices.PushoverOtherUserKey}, Subscriptions: []string{"sos", "warn", "info"}}); err != nil {
+		t.Fatal(err)
+	}
+	r.dispatch(t)
+
+	// Schedule hands off between owner and second on weekday boundary so
+	// ReconcileIncidents observes a coverage handoff too. Assignments are
+	// indexed Sunday=0..Saturday=6.
+	assignments := []string{owner.ID, owner.ID, owner.ID, owner.ID, owner.ID, owner.ID, owner.ID}
+	tomorrow := (int(a.Now().Weekday()) + 1) % 7
+	assignments[tomorrow] = second.ID
+	if _, err := a.SaveSchedule(ctx, p, ScheduleConfig{Kind: "day_of_week", TimeZone: "UTC", Assignments: assignments, BackupKind: "everyone_available"}, 1); err != nil {
+		t.Fatal(err)
+	}
+	// Establish the coverage_handoff baseline at the new schedule revision so
+	// advancing into tomorrow triggers a real schedule_handoff at 9,000.
+	if err := a.ReconcileIncidents(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Two alert sources for check-in monitoring: sosSource checks in first,
+	// warnSource checks in 3m later, so after 2m30s more sosSource hits SOS
+	// while warnSource hits Warning in the same WatchAlertSourceCheckIns call.
+	warnSource, err := createAlertSource(ctx, a, p, "WarnSource")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sosSource, err := createAlertSource(ctx, a, p, "SOSSource")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sendCheckIn := func(src CreatedSource) {
+		t.Helper()
+		body := `{"sent_at":"` + a.Now().UTC().Format(time.RFC3339) + `","sent_by_node_name":"util"}`
+		if w := checkInHTTP(a, p, src, body, a.Now()); w.Code != 200 {
+			t.Fatalf("check-in %s: %d %s", src.Source.Name, w.Code, w.Body.String())
+		}
+	}
+	sendCheckIn(sosSource)
+
+	// Open an SOS and send its Pushover emergency message before filling the
+	// ordinary delivery queue so we can claim it via Pushover receipt at 9,000.
+	claimableAlert, err := a.ManualSOS(ctx, p, "Claimable outage", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.dispatch(t)
+	receipts := r.fake.PushoverReceipts()
+	if len(receipts) != 1 {
+		t.Fatalf("expected 1 Pushover receipt, got %d", len(receipts))
+	}
+
+	// Open a second SOS for escalation, manual escalation, and resolution.
+	escalatingAlert, err := a.ManualSOS(ctx, p, "Escalating outage", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	escalating, err := a.GetIncident(ctx, p, escalatingAlert.IncidentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Start a team mute before filling the queue, then unmute at 9,000.
+	mute, err := a.SetTeamMute(ctx, p, a.Now().Add(20*time.Minute), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Advance 3m so sosSource is 3m silent, then check in warnSource.
+	r.advance(3 * time.Minute)
+	sendCheckIn(warnSource)
+
+	// Fill ordinary capacity (9,000 pending deliveries) with future retry times
+	// so DispatchOne doesn't touch them and every ordinary insert hits the cap.
+	need := maxPendingDeliveries - sosReservedPendingDeliveries - pendingDeliveryCount(t, a)
+	if need <= 0 {
+		t.Fatalf("unexpected pending count %d", pendingDeliveryCount(t, a))
+	}
+	if err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<?) INSERT INTO deliveries(id,notification_key,contact_method_id,contact_method_revision,member_id,contact_method_type,sent_to,purpose,severity,subject,message,state,attempts,created_at,next_attempt) SELECT 'ord-'||x,'ord-'||x,?,?,?,'pushover_notification',?,'subscribed_alert','warn','Backlog','Backlog','uncertain',1,?,? FROM n`, need, pushoverContact.ID, pushoverContact.Revision, pushoverContact.MemberID, pushoverContact.SentTo, a.Now().Unix(), a.Now().Add(72*time.Hour).Unix())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 1. Unmuting succeeds at 9,000.
+	if got := pendingDeliveryCount(t, a); got < maxPendingDeliveries-sosReservedPendingDeliveries {
+		t.Fatalf("pending count %d < ordinary limit", got)
+	}
+	mute, err = a.SetTeamMute(ctx, p, time.Time{}, mute.Revision)
+	if err != nil || mute.Active {
+		t.Fatalf("unmute at 9,000 failed: %+v %v", mute, err)
+	}
+	// Verify ordinary capacity is genuinely full now that the team is unmuted.
+	if err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
+		return QueueNotification(ctx, tx, Notification{Key: "ord-check", Severity: "warn", Title: "Check", Purpose: "subscribed_alert", At: a.Now()})
+	}); !errors.Is(err, errPendingDeliveryFull) {
+		t.Fatalf("expected errPendingDeliveryFull, got %v", err)
+	}
+
+	// 2. Pushover SOS claim acknowledgement commits at 9,000.
+	if err := r.fake.PushoverAcknowledge(receipts[0].Receipt); err != nil {
+		t.Fatal(err)
+	}
+	r.advance(time.Minute)
+	r.poll(t)
+	gotClaimable, err := a.GetIncident(ctx, p, claimableAlert.IncidentID)
+	if err != nil || gotClaimable.Status != "claimed" || gotClaimable.OwnerMemberID != owner.ID {
+		t.Fatalf("Pushover claim at 9,000 failed: %+v %v", gotClaimable, err)
+	}
+
+	// 3. Manual escalation succeeds at 9,000.
+	escalating, err = a.EscalateIncident(ctx, p, escalating.ID, second.ID, escalating.Revision)
+	if err != nil || escalating.Step != "chosen_person" {
+		t.Fatalf("manual escalation at 9,000 failed: %+v %v", escalating, err)
+	}
+
+	// 4. Incident resolution succeeds at 9,000.
+	gotClaimable, err = a.ResolveIncident(ctx, p, gotClaimable.ID, gotClaimable.Revision, "fixed")
+	if err != nil || gotClaimable.Status != "resolved" {
+		t.Fatalf("resolve incident at 9,000 failed: %+v %v", gotClaimable, err)
+	}
+
+	// 5. Check-in watch: WarnSource hits warning (2m30s silent) while SOSSource
+	// hits SOS (5m30s silent) at 9,000. Per-source savepoint isolation lets
+	// SOSSource's SOS commit while WarnSource's warning rolls back (leaving
+	// alerted='' so it retries once queue room opens instead of silently
+	// disappearing).
+	r.advance(90 * time.Second)
+	if err := a.WatchAlertSourceCheckIns(ctx); !errors.Is(err, errPendingDeliveryFull) {
+		t.Fatalf("expected WarnSource errPendingDeliveryFull while SOSSource succeeds, got: %v", err)
+	}
+	if n := scalarTeam(t, a, `SELECT count(*) FROM incidents WHERE source_id='system' AND sender_incident_key=? AND status='open'`, "check-ins:"+sosSource.Source.ID); n != 1 {
+		t.Fatalf("check-in SOS incident did not open at 9,000: %d", n)
+	}
+	var warnAlerted string
+	if err := a.Store.db.QueryRow(`SELECT alerted FROM check_in_watch WHERE alert_source_id=?`, warnSource.Source.ID).Scan(&warnAlerted); err != nil || warnAlerted != "" {
+		t.Fatalf("WarnSource alerted should stay empty after full-queue rollback, got %q (err=%v)", warnAlerted, err)
+	}
+	// If WarnSource checks in before room opens, no spurious resolved-warn goes
+	// out for a warning that was never sent; alternatively, once queue room
+	// opens, the next watch retries and records the warning cleanly.
+	if _, err := a.Store.db.Exec(`DELETE FROM deliveries WHERE id IN ('ord-1','ord-2','ord-3','ord-4','ord-5')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.WatchAlertSourceCheckIns(ctx); err != nil {
+		t.Fatalf("WatchAlertSourceCheckIns retry after freeing queue room failed: %v", err)
+	}
+	if err := a.Store.db.QueryRow(`SELECT alerted FROM check_in_watch WHERE alert_source_id=?`, warnSource.Source.ID).Scan(&warnAlerted); err != nil || warnAlerted != "warning" {
+		t.Fatalf("WarnSource did not retry warning once room opened: alerted=%q err=%v", warnAlerted, err)
+	}
+	// Refill the 5 ordinary slots before step 6 so ReconcileIncidents runs at
+	// full 9,000 ordinary capacity.
+	if err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<=5) INSERT INTO deliveries(id,notification_key,contact_method_id,contact_method_revision,member_id,contact_method_type,sent_to,purpose,severity,subject,message,state,attempts,created_at,next_attempt) SELECT 'ord-refill-'||x,'ord-refill-'||x,?,?,?,'pushover_notification',?,'subscribed_alert','warn','Backlog','Backlog','uncertain',1,?,? FROM n`, pushoverContact.ID, pushoverContact.Revision, pushoverContact.MemberID, pushoverContact.SentTo, a.Now().Unix(), a.Now().Add(72*time.Hour).Unix())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 6. Coverage handoff + expiry + overdue SOS escalation all commit at 9,000.
+	mute, err = a.SetTeamMute(ctx, p, a.Now().Add(5*time.Minute), mute.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Advance past mute expiry, escalation deadline, and weekday handoff boundary.
+	r.advance(24 * time.Hour)
+	if err := a.ReconcileIncidents(ctx); err != nil {
+		t.Fatalf("ReconcileIncidents at 9,000 failed: %v", err)
+	}
+	gotEsc, err := a.GetIncident(ctx, p, escalating.ID)
+	if err != nil || gotEsc.Revision <= escalating.Revision || gotEsc.Step == "chosen_person" {
+		t.Fatalf("overdue SOS did not escalate at 9,000: %+v (prev rev %d) %v", gotEsc, escalating.Revision, err)
+	}
+	if n := scalarTeam(t, a, `SELECT count(*) FROM coverage_changes WHERE kind='schedule_handoff'`); n < 1 {
+		t.Fatalf("expected schedule_handoff coverage change at 9,000, got %d", n)
+	}
+	if n := scalarTeam(t, a, `SELECT count(*) FROM coverage_changes WHERE kind='team_mute_expired'`); n < 1 {
+		t.Fatalf("expected team_mute_expired coverage change at 9,000, got %d", n)
 	}
 }

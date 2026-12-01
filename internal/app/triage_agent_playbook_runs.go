@@ -185,7 +185,7 @@ func (j playbookJudgment) listedRuleText(inventory, so string) string {
 // list of services whose changes a person must approve, once. It changes nothing. When
 // MMHotline cannot judge the playbook, the error's text is the refusal the
 // agent reads.
-func (a *App) judgePlaybook(ctx context.Context, playbookPath, inventory string) (playbookJudgment, error) {
+func (a *App) judgePlaybook(ctx context.Context, playbookPath, inventory string, verifyTrusted bool) (playbookJudgment, error) {
 	var judgment playbookJudgment
 	err := triageagent.CheckPlaybookPath(playbookPath)
 	if err == nil {
@@ -204,7 +204,7 @@ func (a *App) judgePlaybook(ctx context.Context, playbookPath, inventory string)
 		return judgment, errors.New("MMHotline cannot tell what " + playbook + " does: " + err.Error() + ".")
 	}
 	directory := filepath.Join(a.Store.Dir, systemsrepository.DirectoryName)
-	err = systemsrepository.ReadWorkingTree(ctx, directory, func(commit string) error {
+	read := func(commit string) error {
 		// The working tree is at commit, with no uncommitted changes, so the
 		// file's size is the size of the text read below.
 		if info, err := os.Lstat(filepath.Join(directory, playbookPath)); err == nil && info.Size() > maximumPlaybookFileBytes {
@@ -226,7 +226,12 @@ func (a *App) judgePlaybook(ctx context.Context, playbookPath, inventory string)
 		}
 		judgment.projectFilesText, err = projectFilesText(ctx, directory, commit, output)
 		return err
-	})
+	}
+	if verifyTrusted {
+		err = systemsrepository.ReadTrustedWorkingTree(ctx, directory, a.trustedCommit(nil), read)
+	} else {
+		err = systemsrepository.ReadWorkingTree(ctx, directory, read)
+	}
 	if err != nil {
 		return judgment, errors.New("MMHotline cannot tell what " + playbook + " does: " + strings.TrimSuffix(err.Error(), ".") + ".")
 	}
@@ -279,7 +284,7 @@ func (a *App) judgeAndRunPlaybook(ctx context.Context, request TriageAgentPlaybo
 		return TriageAgentPlaybookRunDecision{Outcome: triageagent.Refused, Message: message}, false
 	}
 	playbook := playbookInInventoryText(request.Playbook, request.Inventory)
-	judgment, err := a.judgePlaybook(ctx, request.Playbook, request.Inventory)
+	judgment, err := a.judgePlaybook(ctx, request.Playbook, request.Inventory, true)
 	if err != nil {
 		// The checkout stays at the trusted commit while a commit waits, so
 		// the agent's newer playbook may be missing there; say why.

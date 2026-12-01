@@ -543,8 +543,12 @@ func resolveIncidentTx(ctx context.Context, tx *sql.Tx, i Incident, actor, resol
 	if err != nil {
 		return i, err
 	}
-	err = QueueNotification(ctx, tx, Notification{Key: fmt.Sprintf("resolved:%s:%d", i.ID, i.Revision), AlertID: alertID, IncidentID: i.ID, Severity: "resolved-sos", Title: title, Message: message, Purpose: "subscribed_alert", At: at})
-	return i, err
+	// Resolution commits even when the ordinary delivery queue is full; the
+	// resolved-sos notice is left out rather than rolling back the resolution.
+	bestEffort(ctx, tx, "resolved_sos_notice", func() error {
+		return QueueNotification(ctx, tx, Notification{Key: fmt.Sprintf("resolved:%s:%d", i.ID, i.Revision), AlertID: alertID, IncidentID: i.ID, Severity: "resolved-sos", Title: title, Message: message, Purpose: "subscribed_alert", At: at})
+	})
+	return i, nil
 }
 
 // ClaimIncident claims an incident for the member, with an optional note,
@@ -689,9 +693,9 @@ func (a *App) EscalateIncident(ctx context.Context, p Principal, id, targetMembe
 		if err = recordIncidentAction(ctx, tx, i, "member:"+m.ID, "escalated", "Escalated to "+targetName+" by "+m.Name, "", "", now); err != nil {
 			return err
 		}
-		if err = RecordSystemAlert(ctx, tx, "member:"+m.ID, i.ID, "warn", truncateRunes(m.Name+" asked MMHotline to contact "+targetName+" about an SOS incident: "+i.Title, 256), fmt.Sprintf("%s escalated the SOS incident “%s” to %s, so MMHotline contacts %s now.", m.Name, i.Title, targetName, targetName), now); err != nil {
-			return err
-		}
+		bestEffort(ctx, tx, "manual_escalation_notice", func() error {
+			return RecordSystemAlert(ctx, tx, "member:"+m.ID, i.ID, "warn", truncateRunes(m.Name+" asked MMHotline to contact "+targetName+" about an SOS incident: "+i.Title, 256), fmt.Sprintf("%s escalated the SOS incident “%s” to %s, so MMHotline contacts %s now.", m.Name, i.Title, targetName, targetName), now)
+		})
 		return queueSOSEscalation(ctx, tx, &i, now)
 	})
 	return i, err
@@ -895,9 +899,9 @@ func reconcileIncident(ctx context.Context, tx *sql.Tx, i Incident, c Coverage, 
 				return err
 			}
 		}
-		if err := RecordSystemAlert(ctx, tx, "system", i.ID, "warn", truncateRunes("Nobody claimed an SOS incident in time, so MMHotline contacts "+targetName+": "+i.Title, 256), fmt.Sprintf("Nobody claimed the SOS incident “%s” in time, so MMHotline escalated it to %s.", i.Title, targetName), now); err != nil {
-			return err
-		}
+		bestEffort(ctx, tx, "sos_escalation_notice", func() error {
+			return RecordSystemAlert(ctx, tx, "system", i.ID, "warn", truncateRunes("Nobody claimed an SOS incident in time, so MMHotline contacts "+targetName+": "+i.Title, 256), fmt.Sprintf("Nobody claimed the SOS incident “%s” in time, so MMHotline escalated it to %s.", i.Title, targetName), now)
+		})
 		force = true
 	} else if i.Step == "everyone_available" {
 		desired := c.EligibleMemberIDs

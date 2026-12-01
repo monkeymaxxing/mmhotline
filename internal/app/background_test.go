@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"testing"
 	"time"
 )
@@ -66,24 +65,33 @@ func TestFullQueueDrainsWhenMuteExpiryCannotEnqueue(t *testing.T) {
 	// The wait is far above the 0.1 seconds of an ordinary run: with the race
 	// detector, SQLite over the 9,000 queued deliveries takes seconds for one
 	// round, and the first round is the one that sends.
-	select {
-	case err := <-reported:
-		if !errors.Is(err, ErrRateLimited) {
-			t.Fatalf("unexpected reconciliation error: %v", err)
-		}
-	case <-time.After(time.Minute):
-		t.Fatal("no reconciliation progress")
-	}
+	// Mute expiry commits without failing when the ordinary queue is full (its
+	// resolved-warn notice is best-effort), and the backlog still drains.
 	select {
 	case <-sender.sent:
+	case err := <-reported:
+		t.Fatalf("unexpected background error: %v", err)
 	case <-time.After(time.Minute):
-		t.Fatal("full pending queue did not drain after reconciliation could not enqueue its expiry notice")
+		t.Fatal("full pending queue did not drain when mute expiry could not enqueue its notice")
 	}
 	cancel()
 	<-done
-	// Once dispatch frees a slot the original reconciliation can commit too.
+	select {
+	case err := <-reported:
+		t.Fatalf("unexpected background error: %v", err)
+	default:
+	}
+	// Mute expiry committed despite the full ordinary queue.
+	var muteExpired bool
+	if err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
+		mute, err := ReadTeamMute(ctx, tx, a.Now())
+		muteExpired = mute.Expired
+		return err
+	}); err != nil || !muteExpired {
+		t.Fatalf("mute expiry did not commit at full ordinary queue: expired=%v err=%v", muteExpired, err)
+	}
 	if err := a.ReconcileIncidents(ctx); err != nil {
-		t.Fatalf("reconciliation did not recover: %v", err)
+		t.Fatalf("reconciliation did not stay clean: %v", err)
 	}
 }
 

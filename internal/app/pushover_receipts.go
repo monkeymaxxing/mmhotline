@@ -322,18 +322,26 @@ func (a *App) acknowledgePushoverReceipt(ctx context.Context, item pushoverRecei
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM members WHERE id=? AND removed_at IS NULL`, d.MemberID).Scan(&memberExists); err != nil {
 			return err
 		}
-		if memberExists > 0 && d.Purpose != "contact_method_test" {
+		// Recheck that the Pushover contact method still exists at the
+		// delivery's current revision and destination so a replaced or deleted
+		// phone cannot claim a live SOS or stop escalation.
+		var methodCurrent int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM deliveries cur JOIN contact_methods c ON c.id=cur.contact_method_id WHERE cur.id=? AND c.deleted=0 AND c.revision=cur.contact_method_revision AND c.sent_to=?`, d.ID, d.SentTo).Scan(&methodCurrent); err != nil {
+			return err
+		}
+		if memberExists > 0 && methodCurrent > 0 && d.Purpose != "contact_method_test" {
 			results, err := actOnNotificationIncidentsTx(ctx, tx, d.ID, d.MemberID, "pushover_acknowledgement", false, now)
 			if err != nil {
 				return err
 			}
 
-			// The receipt transition, incident claims, and one result message commit
-			// together. A restart cannot claim twice or lose the result message.
+			// The receipt transition and incident claims commit even when the
+			// ordinary delivery queue is full; the info result message is
+			// best-effort so a full queue cannot roll back an SOS claim.
 			result := Delivery{ID: NewID(), IncidentID: d.IncidentID, AlertID: d.AlertID, NotificationKey: "pushover_acknowledgement/" + d.ID, ContactMethodID: d.ContactMethodID, ContactMethodRevision: d.ContactMethodRevision, MemberID: d.MemberID, ContactMethodType: d.ContactMethodType, SentTo: d.SentTo, Purpose: "system_notice", Severity: "info", Subject: "MMHotline claim result", Message: pushoverClaimResultText(results), State: "queued", CreatedAt: now, NextAttempt: now, IgnorePersonal: true}
-			if err = insertDelivery(ctx, tx, result); err != nil {
-				return err
-			}
+			bestEffort(ctx, tx, "pushover_claim_result", func() error {
+				return insertDelivery(ctx, tx, result)
+			})
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE pushover_receipts SET state='acknowledged',next_poll_at=0 WHERE delivery_id=?`, d.ID)
 		return err

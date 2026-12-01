@@ -212,7 +212,7 @@ func insertPlaybookRunWaitingForAPerson(ctx context.Context, tx *sql.Tx, r appro
 //     person approved. Any covered run uses the cover, even one that failed
 //     or went stale, because MMHotline cannot tell whether a failed run
 //     changed the servers, so running it again needs a person;
-//   - only an approval people gave: a refused or open request covers
+//   - only an approval people gave: a refused, stale, or open request covers
 //     nothing, a covered run's own row covers nothing further, and a member
 //     removed since no longer counts toward the approval, as for an open
 //     request.
@@ -224,10 +224,10 @@ func approvalThatCovers(ctx context.Context, tx *sql.Tx, request TriageAgentPlay
 	rows, err := tx.QueryContext(ctx, `SELECT `+waitingPlaybookRunColumns+` FROM triage_agent_playbook_runs_waiting_for_a_person w
 WHERE triage_session_id<>'' AND triage_session_id=(SELECT triage_session_id FROM triage_agent_runs WHERE id=?)
  AND EXISTS(SELECT 1 FROM triage_sessions s WHERE s.id=w.triage_session_id AND s.ended_at=0)
- AND inventory=? AND rule=? AND covered_by_approval_request_id='' AND state NOT IN (?,?)
+ AND inventory=? AND rule=? AND covered_by_approval_request_id='' AND state NOT IN (?,?,?)
  AND its_approval_also_approves_in_the_same_session<>''
  AND NOT EXISTS(SELECT 1 FROM triage_agent_playbook_runs_waiting_for_a_person c WHERE c.covered_by_approval_request_id=w.id AND c.playbook=?)
-ORDER BY judged_at,id`, request.RunID, request.Inventory, getPermissionThenAct, approvalOpen, approvalRefused, request.Playbook)
+ORDER BY judged_at,id`, request.RunID, request.Inventory, getPermissionThenAct, approvalOpen, approvalRefused, approvalStale, request.Playbook)
 	if err != nil {
 		return approvalRequest{}, false, err
 	}

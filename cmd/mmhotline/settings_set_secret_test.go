@@ -307,3 +307,25 @@ func TestDropEarlierSecretsRefusesAndChangesNothing(t *testing.T) {
 		})
 	}
 }
+
+func TestSetSecretRefusesInvalidSMTPPasswordAndLeavesFileUntouched(t *testing.T) {
+	for _, test := range []struct {
+		name, input string
+	}{
+		{"embedded newline", "first-line\nsecond-line\n"},
+		{"control character", "smtp-pass\x07word\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path, run := runSetSecret(t, false, test.input, "sending_services.mail_server.smtp_password")
+			if run.err == nil || !strings.Contains(run.err.Error(), "sending_services.mail_server.smtp_password") || !strings.Contains(run.err.Error(), "must be one line") {
+				t.Fatalf("err=%v output=%s", run.err, run.everything())
+			}
+			if readFile(t, path) != setSecretSourceFile {
+				t.Fatal("the settings file was modified despite invalid smtp_password")
+			}
+			if strings.Contains(run.everything(), "first-line") || strings.Contains(run.everything(), "smtp-pass") {
+				t.Fatalf("secret leaked into output: %s", run.everything())
+			}
+		})
+	}
+}

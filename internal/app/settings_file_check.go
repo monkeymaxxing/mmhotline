@@ -396,6 +396,9 @@ func checkSendingServicesSettings(services SettingsSendingServices, problems *se
 		}
 	}
 	if mail := services.MailServer; mail != nil {
+		if mail.SMTPPassword != "" {
+			checkSecretSettings("sending_services.mail_server.smtp_password", mail.SMTPPassword, problems)
+		}
 		server := EmailContactMethodType{SMTPServer: mail.SMTPServer, SMTPConnectionSecurity: mail.SMTPConnectionSecurity, SMTPUserName: mail.SMTPUserName, SMTPPassword: mail.SMTPPassword, EmailFromAddress: mail.EmailFromAddress}
 		if err := server.validateSetup(); err != nil {
 			problems.addError("sending_services.mail_server", err)

@@ -225,9 +225,29 @@ func TestTheCheckoutStopsAtTheTrustedCommit(t *testing.T) {
 	if head := git(t, r.mmhotline, "rev-parse", "HEAD"); head != waiting {
 		t.Fatalf("checkout after review %s", head)
 	}
-	// A trusted commit older than the checkout never moves it back.
-	if _, err := UpdateFromOrigin(t.Context(), r.mmhotline, trustedIs(trusted)); err != nil || git(t, r.mmhotline, "rev-parse", "HEAD") != waiting {
-		t.Fatalf("moved back: %v", err)
+	// A trusted commit older than the checkout never moves it back, and
+	// refuses so callers do not read or run an unreviewed descendant.
+	if _, err := UpdateFromOrigin(t.Context(), r.mmhotline, trustedIs(trusted)); !errors.Is(err, ErrCheckoutAheadOfTrustedCommit) || git(t, r.mmhotline, "rev-parse", "HEAD") != waiting {
+		t.Fatalf("HEAD ahead of trusted commit: err=%v, head=%s", err, git(t, r.mmhotline, "rev-parse", "HEAD"))
+	}
+	ran = false
+	if _, err := WithCopyForMMX(t.Context(), r.mmhotline, waiting, CopyLockOptions{}, trustedIs(trusted), func() error { ran = true; return nil }); !errors.Is(err, ErrCheckoutAheadOfTrustedCommit) || ran || git(t, r.mmhotline, "rev-parse", "HEAD") != waiting {
+		t.Fatalf("WithCopyForMMX with HEAD ahead of trusted commit: err=%v, ran=%v, head=%s", err, ran, git(t, r.mmhotline, "rev-parse", "HEAD"))
+	}
+	// Even if origin is rewound back to trusted while MMHotline's copy is still
+	// at waiting (and waiting was previously judged/approved), WithCopyForMMX
+	// refuses to run MMX at waiting and preserves HEAD without resetting back.
+	git(t, r.origin, "update-ref", "refs/heads/main", trusted)
+	ran = false
+	if _, err := WithCopyForMMX(t.Context(), r.mmhotline, waiting, CopyLockOptions{}, originIsTrusted, func() error { ran = true; return nil }); !errors.Is(err, ErrCheckoutAheadOfTrustedCommit) || ran || git(t, r.mmhotline, "rev-parse", "HEAD") != waiting {
+		t.Fatalf("WithCopyForMMX after origin rewind: err=%v, ran=%v, head=%s", err, ran, git(t, r.mmhotline, "rev-parse", "HEAD"))
+	}
+	// ReadTrustedWorkingTree refuses when refs/remotes/origin/<branch> is
+	// missing rather than falling back to local HEAD.
+	git(t, r.mmhotline, "update-ref", "-d", "refs/remotes/origin/main")
+	ran = false
+	if err := ReadTrustedWorkingTree(t.Context(), r.mmhotline, originIsTrusted, func(string) error { ran = true; return nil }); err == nil || ran || !strings.Contains(err.Error(), "tracking ref") {
+		t.Fatalf("ReadTrustedWorkingTree without origin tracking ref: err=%v ran=%v", err, ran)
 	}
 }
 

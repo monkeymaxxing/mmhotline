@@ -336,7 +336,9 @@ func (a *App) WatchAlertSourceCheckIns(ctx context.Context) error {
 	sort.Strings(justStopped)
 	var stored map[string]storedAlertSourceCheckInState
 	watchAgainAt := map[string]time.Time{}
+	var failures []error
 	err = a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
+		failures = nil
 		clear(watchAgainAt)
 		// The exact times were in memory only. From here the Warning and SOS
 		// rules need them in the database.
@@ -365,8 +367,28 @@ func (a *App) WatchAlertSourceCheckIns(ctx context.Context) error {
 		if err = errors.Join(rows.Err(), rows.Close()); err != nil {
 			return err
 		}
+		// Isolate each alert source in its own savepoint so a failure on one
+		// source cannot roll back another source's check-in SOS.
 		for _, id := range ids {
-			if watchAgainAt[id], err = watchOneAlertSourceCheckIns(ctx, tx, id, now); err != nil {
+			if _, err = tx.ExecContext(ctx, `SAVEPOINT watch_alert_source_check_in`); err != nil {
+				return err
+			}
+			again, failure := watchOneAlertSourceCheckIns(ctx, tx, id, now)
+			if failure != nil {
+				if ctx.Err() != nil {
+					return failure
+				}
+				if _, err = tx.ExecContext(ctx, `ROLLBACK TO watch_alert_source_check_in`); err != nil {
+					return errors.Join(failure, err)
+				}
+				// Retry on the next background round rather than letting a
+				// zero watchAgainAt silence future warning/SOS checks.
+				watchAgainAt[id] = now
+				failures = append(failures, fmt.Errorf("alert source %s: %w", id, failure))
+			} else {
+				watchAgainAt[id] = again
+			}
+			if _, err = tx.ExecContext(ctx, `RELEASE watch_alert_source_check_in`); err != nil {
 				return err
 			}
 		}
@@ -382,7 +404,7 @@ func (a *App) WatchAlertSourceCheckIns(ctx context.Context) error {
 			source.watchAgainAt = watchAgainAt[id]
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 // watchOneAlertSourceCheckIns applies the Warning, SOS, planned downtime, and
@@ -422,7 +444,10 @@ func watchOneAlertSourceCheckIns(ctx context.Context, tx *sql.Tx, sourceID strin
 		}
 		title := quotedName + " checks in with MMHotline again"
 		if alerted == "warning" {
-			return time.Time{}, RecordSystemAlert(ctx, tx, "system", "", "resolved-warn", title, "", now)
+			bestEffort(ctx, tx, "check_in_resumed_warn", func() error {
+				return RecordSystemAlert(ctx, tx, "system", "", "resolved-warn", title, "", now)
+			})
+			return time.Time{}, nil
 		}
 		return time.Time{}, problemCleared(ctx, tx, key, title, "Check-ins from "+quotedName+" resumed at "+displayTime(status.LastHeardAt), now)
 	}
@@ -463,15 +488,27 @@ func watchOneAlertSourceCheckIns(ctx context.Context, tx *sql.Tx, sourceID strin
 		// passing of time.
 		return time.Time{}, err
 	case alerted == "" && !warningAt.IsZero() && !now.Before(warningAt):
+		// A problem that returns while its incident is still open joins it
+		// and contacts nobody again.
+		if open, err := openSystemIncident(ctx, tx, key); err != nil {
+			return time.Time{}, err
+		} else if open {
+			if _, err = tx.ExecContext(ctx, `UPDATE check_in_watch SET alerted='warning',alerted_at=? WHERE alert_source_id=?`, now.Unix(), sourceID); err != nil {
+				return time.Time{}, err
+			}
+			return sosAt, nil
+		}
+		// Only mark alerted='warning' if the warning alert actually succeeded;
+		// if the ordinary delivery queue is full, return the error so this
+		// source's savepoint rolls back (without affecting other sources' SOS)
+		// and retries once queue room opens.
+		if err := RecordSystemAlert(ctx, tx, "system", "", "warn", silenceTitle(), silenceExplained, now); err != nil {
+			return now, err
+		}
 		if _, err = tx.ExecContext(ctx, `UPDATE check_in_watch SET alerted='warning',alerted_at=? WHERE alert_source_id=?`, now.Unix(), sourceID); err != nil {
 			return time.Time{}, err
 		}
-		// A problem that returns while its incident is still open joins it
-		// and contacts nobody again.
-		if open, err := openSystemIncident(ctx, tx, key); err != nil || open {
-			return sosAt, err
-		}
-		return sosAt, RecordSystemAlert(ctx, tx, "system", "", "warn", silenceTitle(), silenceExplained, now)
+		return sosAt, nil
 	}
 	// Nothing was due. Say when something will be.
 	switch alerted {
@@ -503,7 +540,10 @@ func problemCleared(ctx context.Context, tx *sql.Tx, key, title, note string, at
 	if err = recordIncidentAction(ctx, tx, i, "system", "problem_cleared", note, "", "", at); err != nil {
 		return err
 	}
-	return QueueNotification(ctx, tx, Notification{Key: "cleared:" + NewID(), IncidentID: i.ID, Severity: "info", Title: title, Message: note + ". You claimed this incident, so it stays open until you resolve it.", Purpose: "system_notice", Recipients: []string{i.OwnerMemberID}, PeopleOnly: true, At: at})
+	bestEffort(ctx, tx, "problem_cleared_notice", func() error {
+		return QueueNotification(ctx, tx, Notification{Key: "cleared:" + NewID(), IncidentID: i.ID, Severity: "info", Title: title, Message: note + ". You claimed this incident, so it stays open until you resolve it.", Purpose: "system_notice", Recipients: []string{i.OwnerMemberID}, PeopleOnly: true, At: at})
+	})
+	return nil
 }
 
 func minutesText(d time.Duration) string {

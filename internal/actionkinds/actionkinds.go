@@ -76,6 +76,7 @@ type Task struct {
 	ModuleKind string
 	Status     string // ready, conditional, or skipped
 	Arguments  []Argument
+	Timing     []Argument
 }
 
 // Unrecognized is a node task that matched no other kind, or one
@@ -124,6 +125,7 @@ type explainedTask struct {
 	// conditional or skipped when a when decides it.
 	Status    string     `json:"status"`
 	Arguments []Argument `json:"arguments"`
+	Timing    []Argument `json:"timing"`
 }
 
 // Argument is one argument of a node task as mmx explain lists it.
@@ -166,6 +168,11 @@ type condition struct {
 // A task setting outside the module only narrows when the task runs, and MMX
 // lists a loop's tasks one by one.
 var taskSettings = []string{"when", "loop"}
+
+// Timing settings mmx explain lists that hold no condition expression.
+// retry.until and retry.retry_when are left out so tasks with them require a
+// person to approve.
+var timingSettings = []string{"time_limit", "time_limit_per_try", "retry.enabled", "retry.max_tries", "retry.pause_between_tries"}
 
 // patterns are in the order people read them, by kind in the order of
 // Kinds().
@@ -521,6 +528,11 @@ func (task explainedTask) kind() (Kind, string) {
 			case !isModuleArgument && !slices.Contains(taskSettings, argument.Field):
 				return UnrecognizedTask, "the task's setting " + argument.Field + " is not accepted by any kind of action; only " + strings.Join(taskSettings, " and ") + " go with a module's arguments"
 			}
+		}
+	}
+	for _, timing := range task.Timing {
+		if !slices.Contains(timingSettings, timing.Field) {
+			return UnrecognizedTask, "the task's timing setting " + timing.Field + " is not accepted by any kind of action"
 		}
 	}
 	for _, condition := range rule.conditions {

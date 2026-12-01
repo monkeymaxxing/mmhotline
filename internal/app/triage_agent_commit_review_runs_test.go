@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -218,8 +219,12 @@ func TestTheTriageAgentApprovesAnOrdinaryCommit(t *testing.T) {
 func TestCommitsTheTriageAgentMayNotApproveWaitForAPerson(t *testing.T) {
 	parallelStartingProcesses(t)
 	r := newCommitReviewRig(t)
-	// The copy commits first: it pushes from its own checkout.
+	// The copy commits first: it pushes from its own checkout, then returns to
+	// the trusted commit so only origin holds the waiting commit.
+	directory := filepath.Join(r.a.Store.Dir, "systems_repository")
+	trusted := testGit(t, directory, "rev-parse", "HEAD")
 	ownKey := commitInCopy(t, r.a, "triage agent", "roles/x.yml")
+	testGit(t, directory, "reset", "--quiet", "--hard", trusted)
 	r.check(t, ownKey)
 	keptForAPerson := r.pushAndCheck(t, "roles/every_server/files/sudoers_triage", "triage ALL=(ALL) NOPASSWD: ALL\n")
 	var message string
@@ -458,5 +463,46 @@ func TestPromptsQuoteTextAtEveryLineBreak(t *testing.T) {
 				t.Errorf("%s, line break %q: the line is not quoted on its own:\n%q", name, lineBreak, shown)
 			}
 		}
+	}
+}
+
+// An in-flight triage-agent commit approval that arrives after
+// /etc/mmhotline/everyone-locked-out appears must record no commit trust and
+// cut the run.
+func TestInFlightCommitReviewApprovalRecordsNoTrustDuringLockOut(t *testing.T) {
+	parallelStartingProcesses(t)
+	r := newCommitReviewRig(t)
+	lockOut := lockOutFileForTest(t, r.a)
+	commit := r.pushAndCheck(t, "playbooks/deploy.yml", "- hosts: app_servers\n  roles: [app]\n")
+	r.rounds(t)
+	run := r.nextCommitReview(t)
+
+	// The lock-out file appears before any background check sees it, while the
+	// commit review run is still connected and sends an approval.
+	lockEveryoneOut(t, lockOut)
+	sendTriageEvent(t, run, triageagent.Event{
+		Event:                "commit_review",
+		RequestID:            "00000000000000b1",
+		CommitID:             commit,
+		CommitReviewDecision: triageagent.ApproveCommit,
+		ReportText:           "Looks fine.\n",
+	})
+	run.connection.SetReadDeadline(time.Now().Add(10 * time.Second))
+	var control triageagent.Control
+	if err := json.NewDecoder(run.connection).Decode(&control); err == nil {
+		if control.Answer == nil || control.Answer.Outcome != triageagent.Refused {
+			t.Fatalf("expected refused or closed connection during lock-out, got %+v", control)
+		}
+	}
+	waitNoTriageRun(t, r.a)
+	if reviewed := countRows(t, r.a, `SELECT count(*) FROM triage_agent_refused_commits WHERE commit_id=? AND reviewed_at IS NOT NULL`, commit); reviewed != 0 {
+		t.Fatalf("in-flight approval recorded commit trust during lock-out: %d", reviewed)
+	}
+	if err := os.Remove(lockOut); err != nil {
+		t.Fatal(err)
+	}
+	check := r.check(t, commit)
+	if len(check.Waiting) != 1 || check.Waiting[0].ID != commit {
+		t.Fatalf("commit should still wait for review after lock-out ends: %+v", check)
 	}
 }

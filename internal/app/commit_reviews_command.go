@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -133,7 +134,7 @@ func (a *App) checkCommitsForCommand(ctx context.Context, commitID string) (Comm
 		return CommitCheck{}, errEveryoneLockedOut
 	}
 	directory := filepath.Join(a.Store.Dir, systemsrepository.DirectoryName)
-	if _, err := systemsrepository.UpdateFromOrigin(ctx, directory, a.trustedCommit(nil)); err != nil {
+	if _, err := systemsrepository.UpdateFromOrigin(ctx, directory, a.trustedCommit(nil)); err != nil && !errors.Is(err, systemsrepository.ErrCheckoutAheadOfTrustedCommit) {
 		return CommitCheck{}, fmt.Errorf("MMHotline could not fetch origin into its copy of the systems repository: %w", err)
 	}
 	found, err := systemsrepository.HasCommit(ctx, directory, commitID)

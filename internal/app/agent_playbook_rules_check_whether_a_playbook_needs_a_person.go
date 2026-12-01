@@ -86,7 +86,7 @@ func (a *App) CheckWhetherAPlaybookNeedsAPerson(ctx context.Context, p Principal
 	}); err != nil {
 		return CommandWhetherAPlaybookNeedsAPerson{}, err
 	}
-	judgment, err := a.judgePlaybook(ctx, playbookPath, inventory)
+	judgment, err := a.judgePlaybook(ctx, playbookPath, inventory, false)
 	if err != nil {
 		return CommandWhetherAPlaybookNeedsAPerson{}, fmt.Errorf("%w: %s", ErrInvalid, err)
 	}

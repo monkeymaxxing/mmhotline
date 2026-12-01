@@ -309,7 +309,11 @@ func (a *App) EndOnCallClaim(ctx context.Context, p Principal, expectedRevision 
 func recordCoverageChange(ctx context.Context, tx *sql.Tx, c CoverageChange) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO coverage_changes(kind,actor_member_id,member_id,revision,occurred_at,until_at,severity,title,message) VALUES (?,?,?,?,?,?,?,?,?)`, c.Kind, c.ActorMemberID, c.MemberID, c.Revision, c.At.Unix(), deadlineUnix(c.Until), c.Severity, c.Title, c.Message)
 	if err == nil && c.Severity != "" {
-		return RecordSystemAlert(ctx, tx, c.ActorMemberID, "", c.Severity, c.Title, c.Message, c.At)
+		// Coverage transitions (handoffs, expiries, unmuting, availability)
+		// must commit even when the ordinary delivery queue is full.
+		bestEffort(ctx, tx, "coverage_change_notice", func() error {
+			return RecordSystemAlert(ctx, tx, c.ActorMemberID, "", c.Severity, c.Title, c.Message, c.At)
+		})
 	}
 	return err
 }

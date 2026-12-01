@@ -243,7 +243,8 @@ func TestNearMissesAreUnrecognizedTasks(t *testing.T) {
 		{"a shell task", `{"path":"fix/task_1","action":"shell","module_kind":"core","status":"ready","arguments":[{"field":"shell.script","value":"journalctl --vacuum-size=500M","status":"literal"}]}`, "no kind covers the module shell"},
 		{"an argument the pattern reads, known only during the run", `{"path":"fix/task_1","action":"delete_old_files","module_kind":"core","status":"ready","arguments":[{"field":"delete_old_files.directory","value":null,"reference":"{{ .node_tasks.find_log_directory.stdout }}","status":"runtime"}]}`, varLogOnly},
 		{"wait_for with a command", `{"path":"fix/task_1","action":"wait_for","module_kind":"core","status":"ready","arguments":[{"field":"wait_for.command_succeeds","value":"rm -rf /srv/shop","status":"literal"}]}`, "wait_for.command_succeeds is not an allowed argument for Check only (tcp_port_accepts_connections, tcp_port_refuses_connections, tcp_host, path_exists, path_is_missing, url_responds, trusted_certificate_authority_file, dangerously_skip_server_certificate_check, docker_container_is_healthy, docker_compose_project_is_ready, podman_container_is_healthy, podman_container_of_user_account, expected_http_status_codes, response_body_contains, wait_at_most)"},
-		{"reboot with a check command", `{"path":"fix/task_1","action":"reboot","module_kind":"core","status":"ready","arguments":[{"field":"reboot.run_only_if_this_command_succeeds","value":"rm -rf /srv/shop","status":"literal"}]}`, "reboot.run_only_if_this_command_succeeds is not an allowed argument for Reboot a server (skip_if_this_path_exists, run_only_if_this_path_exists, wait_at_most)"},
+		{"reboot with a run_only_if_this_command_succeeds check command", `{"path":"fix/task_1","action":"reboot","module_kind":"core","status":"ready","arguments":[{"field":"reboot.run_only_if_this_command_succeeds.script","value":"rm -rf /srv/shop","status":"literal"}]}`, "reboot.run_only_if_this_command_succeeds is not an allowed argument for Reboot a server (skip_if_this_path_exists, run_only_if_this_path_exists, wait_at_most)"},
+		{"reboot with a skip_if_this_command_succeeds check command", `{"path":"fix/task_1","action":"reboot","module_kind":"core","status":"ready","arguments":[{"field":"reboot.skip_if_this_command_succeeds.script","value":"test -f /run/keep","status":"literal"}]}`, "reboot.skip_if_this_command_succeeds is not an allowed argument for Reboot a server (skip_if_this_path_exists, run_only_if_this_path_exists, wait_at_most)"},
 		// For a task under a when, MMX lists only the arguments that can hold a
 		// reference; this wait_for's command_succeeds does not show.
 		{"wait_for under a when", `{"path":"fix/task_1","action":"wait_for","module_kind":"core","status":"conditional","arguments":[{"field":"when","value":null,"reference":{"equals":["{{ .node.distribution.id }}","debian"]},"status":"condition"}]}`, "MMX knows the task's arguments only during the playbook run (status conditional)"},
@@ -252,6 +253,8 @@ func TestNearMissesAreUnrecognizedTasks(t *testing.T) {
 		{"a project module named like a core module", `{"path":"fix/task_1","action":"systemd_service","module_kind":"project_starlark","status":"ready","arguments":[{"field":"systemd_service.name","value":"caddy","status":"resolved"},{"field":"systemd_service.state","value":"running","status":"literal"}]}`, "systemd_service in this task is a project module; only MMX's core module counts"},
 		{"an official extra module named like a core module", `{"path":"fix/task_1","action":"reboot","module_kind":"official_extra","status":"ready"}`, "reboot in this task is an official extra module; only MMX's core module counts"},
 		{"a setting of the task other than when and loop", `{"path":"fix/task_1","action":"reboot","module_kind":"core","status":"ready","arguments":[{"field":"retry.until","value":true,"status":"literal"}]}`, "the task's setting retry.until is not accepted by any kind of action; only when and loop go with a module's arguments"},
+		{"http with retry.until in timing", `{"path":"fix/task_1","action":"http","module_kind":"core","status":"ready","arguments":[{"field":"http.method","value":"GET","status":"literal"},{"field":"http.url","value":"https://api.cloudflare.com/client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records","status":"resolved"}],"timing":[{"field":"time_limit","value":null,"status":"resolved"},{"field":"time_limit_per_try","value":null,"status":"resolved"},{"field":"retry.enabled","value":true,"status":"resolved"},{"field":"retry.max_tries","value":3,"status":"resolved"},{"field":"retry.pause_between_tries","value":"2s","status":"resolved"},{"field":"retry.until","value":null,"reference":{"equals":["{{ .this_node_task.http_status_code }}",200]},"status":"condition"}]}`, "the task's timing setting retry.until is not accepted by any kind of action"},
+		{"http with retry.retry_when in timing", `{"path":"fix/task_1","action":"http","module_kind":"core","status":"ready","arguments":[{"field":"http.method","value":"GET","status":"literal"},{"field":"http.url","value":"https://api.cloudflare.com/client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records","status":"resolved"}],"timing":[{"field":"time_limit","value":null,"status":"resolved"},{"field":"time_limit_per_try","value":null,"status":"resolved"},{"field":"retry.enabled","value":true,"status":"resolved"},{"field":"retry.max_tries","value":3,"status":"resolved"},{"field":"retry.pause_between_tries","value":"2s","status":"resolved"},{"field":"retry.retry_when","value":null,"reference":{"equals":["{{ .this_node_task.http_status_code }}",500]},"status":"condition"}]}`, "the task's timing setting retry.retry_when is not accepted by any kind of action"},
 	} {
 		recognition, err := Recognize(explainOutput(test.task))
 		if err != nil || !reflect.DeepEqual(recognition.Kinds, []Kind{UnrecognizedTask}) || len(recognition.UnrecognizedTasks) != 1 || recognition.UnrecognizedTasks[0].Path != "fix/task_1" || recognition.UnrecognizedTasks[0].Reason != test.reason {
@@ -349,6 +352,30 @@ func TestRealMMXRoutineFixesAreRecognized(t *testing.T) {
           older_than: 7d
           include_subdirectories: false
 `),
+		"one_time_playbooks/2026-11-03_reboot_with_run_only_command.yml": playbook(`      - reboot:
+          run_only_if_this_command_succeeds:
+            script: "true"
+`),
+		"one_time_playbooks/2026-11-03_reboot_with_skip_command.yml": playbook(`      - reboot:
+          skip_if_this_command_succeeds:
+            script: "false"
+`),
+		"one_time_playbooks/2026-11-03_http_with_retry_until.yml": playbook(`      - http:
+          url: https://api.cloudflare.com/client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records
+          method: GET
+        retry:
+          max_tries: 3
+          until:
+            equals: ["{{ .this_node_task.http_status_code }}", 200]
+`),
+		"one_time_playbooks/2026-11-03_http_with_retry_when.yml": playbook(`      - http:
+          url: https://api.cloudflare.com/client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records
+          method: GET
+        retry:
+          max_tries: 3
+          retry_when:
+            equals: ["{{ .this_node_task.http_status_code }}", 500]
+`),
 	}
 	// Fleet stages that save a file on the controller machine: a show-only one
 	// that saves a Git hook, one whose path MMX resolves only during the run,
@@ -370,6 +397,10 @@ func TestRealMMXRoutineFixesAreRecognized(t *testing.T) {
 		"2026-11-03_restart_caddy_on_app002":             {StartOrRestartAService},
 		"2026-11-03_free_disk_space_on_app002":           {FreeDiskSpace},
 		"2026-11-03_delete_old_database_files_on_app002": {UnrecognizedTask},
+		"2026-11-03_reboot_with_run_only_command":        {UnrecognizedTask},
+		"2026-11-03_reboot_with_skip_command":            {UnrecognizedTask},
+		"2026-11-03_http_with_retry_until":               {UnrecognizedTask},
+		"2026-11-03_http_with_retry_when":                {UnrecognizedTask},
 	}
 	for name := range saved {
 		kinds[name] = []Kind{CheckOnly, UnrecognizedTask}

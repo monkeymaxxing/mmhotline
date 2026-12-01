@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -911,4 +912,256 @@ func TestDownAlarmTestFromThePageHasLimits(t *testing.T) {
 	if _, err := r.a.SendDownAlarmTest(ctx, r.bob); err != nil {
 		t.Fatalf("a test a day later: %v", err)
 	}
+}
+
+// SendDownAlarmTest must require an accepted check-in for the current
+// recipients before calling /send-test: if check-in fails or is withheld
+// because background work is stale, it returns an error and never sends a test
+// to stale recipients.
+func TestDownAlarmSendTestRefusesWhenCheckInFailsOrIsWithheld(t *testing.T) {
+	t.Parallel()
+	r := newDownAlarmRig(t)
+	r.setUp(t, "")
+	ctx := context.Background()
+
+	// 1. Failing /check-in stops SendDownAlarmTest before /send-test runs.
+	var realWorkerURL string
+	if err := r.a.Store.db.QueryRow(`SELECT worker_url FROM mmhotline_down_alarm_setup WHERE id=1`).Scan(&realWorkerURL); err != nil {
+		t.Fatal(err)
+	}
+	failCheckIn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/check-in" {
+			http.Error(w, "check-in unavailable", http.StatusBadGateway)
+			return
+		}
+		t.Errorf("unexpected Worker request %s after failed check-in", req.URL.Path)
+		http.Error(w, "unexpected", http.StatusInternalServerError)
+	}))
+	t.Cleanup(failCheckIn.Close)
+	if _, err := r.a.Store.db.Exec(`UPDATE mmhotline_down_alarm_setup SET worker_url=? WHERE id=1`, failCheckIn.URL); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.a.SendDownAlarmTest(ctx, Principal{UnixUser: "root"}); err == nil || !strings.Contains(err.Error(), "could not check in before testing") {
+		t.Fatalf("expected check-in failure error, got %v", err)
+	}
+	if sent := r.worker(t).TestsSent; sent != 0 {
+		t.Fatalf("expected 0 tests sent after failed check-in, got %d", sent)
+	}
+
+	// 2. Deliberately withheld check-in (stale background work) also stops
+	// SendDownAlarmTest before /send-test runs.
+	if _, err := r.a.Store.db.Exec(`UPDATE mmhotline_down_alarm_setup SET worker_url=? WHERE id=1`, realWorkerURL); err != nil {
+		t.Fatal(err)
+	}
+	r.a.teamDeadline.roundEnded(r.a.Now().Add(-downAlarmBackgroundStaleAfter - time.Minute))
+	if _, err := r.a.SendDownAlarmTest(ctx, Principal{UnixUser: "root"}); err == nil || !strings.Contains(err.Error(), "stopped checking in on purpose") {
+		t.Fatalf("expected withheld check-in error, got %v", err)
+	}
+	if sent := r.worker(t).TestsSent; sent != 0 {
+		t.Fatalf("expected 0 tests sent after withheld check-in, got %d", sent)
+	}
+}
+
+// Once SendDownAlarmTest has checked in and asked the Worker to send tests,
+// cancelling the caller's context (e.g. browser disconnect or CLI timeout)
+// must not abort Pushover emergency receipt polling and repeat cancellation.
+func TestDownAlarmSendTestCancelsPushoverRepeatsEvenIfCallerCancels(t *testing.T) {
+	t.Parallel()
+	r := newDownAlarmRig(t)
+	r.setUp(t, "")
+	if err := r.a.LoadSendingServiceSetups(context.Background(), nil, r.sendingServicesURL); err != nil {
+		t.Fatal(err)
+	}
+	code := 200
+	pushoverID := "primary-contact-method-" + r.barbaraPushover
+	receipt := pushoverEmergencyAt(t, r.sendingServicesURL, fakesendingservices.PushoverUserKey)
+	r.fake.ChangeWorker(downAlarmWorker, func(w *fakecloudflare.Worker) {
+		w.TestSends = []downalarm.TestSend{{HeldMessageID: pushoverID, SendOutcome: "delivered", HTTPStatusCode: &code, PushoverReceipt: receipt}}
+	})
+
+	var realWorkerURL string
+	if err := r.a.Store.db.QueryRow(`SELECT worker_url FROM mmhotline_down_alarm_setup WHERE id=1`).Scan(&realWorkerURL); err != nil {
+		t.Fatal(err)
+	}
+	sendTestInFlight := make(chan struct{})
+	releaseSendTest := make(chan struct{})
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/send-test" {
+			close(sendTestInFlight)
+			<-releaseSendTest
+		}
+		target := realWorkerURL + req.URL.Path
+		outReq, err := http.NewRequestWithContext(req.Context(), req.Method, target, req.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		outReq.Header = req.Header.Clone()
+		resp, err := http.DefaultClient.Do(outReq)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		for k, vals := range resp.Header {
+			for _, v := range vals {
+				w.Header().Add(k, v)
+			}
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	t.Cleanup(proxy.Close)
+	if _, err := r.a.Store.db.Exec(`UPDATE mmhotline_down_alarm_setup SET worker_url=? WHERE id=1`, proxy.URL); err != nil {
+		t.Fatal(err)
+	}
+
+	callerCtx, cancelCaller := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		view, err := r.a.SendDownAlarmTest(callerCtx, Principal{UnixUser: "root"})
+		if err == nil && (len(view.TestSends) != 1 || view.TestSends[0].PushoverReceiptOutcome != "accepted_and_repeats_cancelled") {
+			err = fmt.Errorf("unexpected test view: %+v", view.TestSends)
+		}
+		done <- err
+	}()
+	<-sendTestInFlight
+	cancelCaller()
+	close(releaseSendTest)
+	if err := <-done; err != nil {
+		t.Fatalf("SendDownAlarmTest after caller cancel: %v", err)
+	}
+	if receipts := r.sendingServices.PushoverReceipts(); len(receipts) != 1 || !receipts[0].Cancelled || len(receipts[0].Polls) != 1 {
+		t.Fatalf("Pushover receipt was not read and cancelled after caller disconnect: %+v", receipts)
+	}
+}
+
+// SendDownAlarmTest must cancel Pushover emergency repeats even if the
+// requesting member is removed mid-test (so DownAlarm fails after SendTest),
+// and must prove/cancel multiple Pushover receipts concurrently so many
+// recipients finish well inside the shared test deadline.
+func TestDownAlarmSendTestCancelsPushoverReceiptsConcurrentlyAndWhenRequesterRemoved(t *testing.T) {
+	t.Run("requester removed mid-test still cancels Pushover repeats", func(t *testing.T) {
+		t.Parallel()
+		r := newDownAlarmRig(t)
+		r.setUp(t, "")
+		if err := r.a.LoadSendingServiceSetups(context.Background(), nil, r.sendingServicesURL); err != nil {
+			t.Fatal(err)
+		}
+		code := 200
+		pushoverID := "primary-contact-method-" + r.barbaraPushover
+		receipt := pushoverEmergencyAt(t, r.sendingServicesURL, fakesendingservices.PushoverUserKey)
+		r.fake.ChangeWorker(downAlarmWorker, func(w *fakecloudflare.Worker) {
+			w.TestSends = []downalarm.TestSend{{HeldMessageID: pushoverID, SendOutcome: "delivered", HTTPStatusCode: &code, PushoverReceipt: receipt}}
+		})
+
+		var realWorkerURL string
+		if err := r.a.Store.db.QueryRow(`SELECT worker_url FROM mmhotline_down_alarm_setup WHERE id=1`).Scan(&realWorkerURL); err != nil {
+			t.Fatal(err)
+		}
+		sendTestInFlight := make(chan struct{})
+		releaseSendTest := make(chan struct{})
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.URL.Path == "/send-test" {
+				close(sendTestInFlight)
+				<-releaseSendTest
+			}
+			outReq, err := http.NewRequestWithContext(req.Context(), req.Method, realWorkerURL+req.URL.Path, req.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			outReq.Header = req.Header.Clone()
+			resp, err := http.DefaultClient.Do(outReq)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+			defer resp.Body.Close()
+			for k, vals := range resp.Header {
+				for _, v := range vals {
+					w.Header().Add(k, v)
+				}
+			}
+			w.WriteHeader(resp.StatusCode)
+			_, _ = io.Copy(w, resp.Body)
+		}))
+		t.Cleanup(proxy.Close)
+		if _, err := r.a.Store.db.Exec(`UPDATE mmhotline_down_alarm_setup SET worker_url=? WHERE id=1`, proxy.URL); err != nil {
+			t.Fatal(err)
+		}
+
+		done := make(chan error, 1)
+		go func() {
+			_, err := r.a.SendDownAlarmTest(context.Background(), r.bob)
+			done <- err
+		}()
+		<-sendTestInFlight
+		if err := removePerson(t, r.a, r.bob.SignInEmailAddress); err != nil {
+			t.Fatal(err)
+		}
+		close(releaseSendTest)
+		if err := <-done; !errors.Is(err, ErrForbidden) {
+			t.Fatalf("expected ErrForbidden after requester removed mid-test, got %v", err)
+		}
+		if receipts := r.sendingServices.PushoverReceipts(); len(receipts) != 1 || !receipts[0].Cancelled || len(receipts[0].Polls) != 1 {
+			t.Fatalf("Pushover receipt was not cancelled when requester was removed mid-test: %+v", receipts)
+		}
+	})
+
+	t.Run("multiple Pushover receipts are cancelled concurrently", func(t *testing.T) {
+		t.Parallel()
+		r := newDownAlarmRig(t)
+		r.setUp(t, "")
+		receipt1 := pushoverEmergencyAt(t, r.sendingServicesURL, fakesendingservices.PushoverUserKey)
+		receipt2 := pushoverEmergencyAt(t, r.sendingServicesURL, fakesendingservices.PushoverOtherUserKey)
+		code := 200
+		pushoverID := "primary-contact-method-" + r.barbaraPushover
+		r.fake.ChangeWorker(downAlarmWorker, func(w *fakecloudflare.Worker) {
+			w.TestSends = []downalarm.TestSend{
+				{HeldMessageID: pushoverID, SendOutcome: "delivered", HTTPStatusCode: &code, PushoverReceipt: receipt1},
+				{HeldMessageID: pushoverID, SendOutcome: "delivered", HTTPStatusCode: &code, PushoverReceipt: receipt2},
+			}
+		})
+
+		// Barrier: both receipt GET polls must arrive concurrently before
+		// either is answered; serial execution would block until timeout.
+		arrived := make(chan struct{}, 2)
+		release := make(chan struct{})
+		go func() {
+			<-arrived
+			<-arrived
+			close(release)
+		}()
+		concurrentPushover := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.Method == http.MethodGet && strings.Contains(req.URL.Path, "/receipts/") {
+				arrived <- struct{}{}
+				select {
+				case <-release:
+				case <-time.After(5 * time.Second):
+					http.Error(w, "serial cancellation timed out waiting for concurrent peer", http.StatusGatewayTimeout)
+					return
+				}
+			}
+			r.sendingServices.ServeHTTP(w, req)
+		}))
+		t.Cleanup(concurrentPushover.Close)
+		if err := r.a.LoadSendingServiceSetups(context.Background(), nil, concurrentPushover.URL); err != nil {
+			t.Fatal(err)
+		}
+
+		view, err := r.a.SendDownAlarmTest(context.Background(), Principal{UnixUser: "root"})
+		if err != nil {
+			t.Fatalf("concurrent SendDownAlarmTest failed: %v", err)
+		}
+		if len(view.TestSends) != 2 || view.TestSends[0].PushoverReceipt != receipt1 || view.TestSends[1].PushoverReceipt != receipt2 ||
+			view.TestSends[0].PushoverReceiptOutcome != "accepted_and_repeats_cancelled" || view.TestSends[1].PushoverReceiptOutcome != "accepted_and_repeats_cancelled" {
+			t.Fatalf("unexpected concurrent test sends: %+v", view.TestSends)
+		}
+		for _, rec := range r.sendingServices.PushoverReceipts() {
+			if !rec.Cancelled {
+				t.Fatalf("receipt %s not cancelled: %+v", rec.Receipt, rec)
+			}
+		}
+	})
 }

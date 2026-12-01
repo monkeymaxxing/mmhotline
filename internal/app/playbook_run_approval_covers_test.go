@@ -351,3 +351,33 @@ func TestACoverMatchesPlaybookNamesExactly(t *testing.T) {
 	runApprovedPlaybooks(t, r.a)
 	noRunnerCall(t, runner)
 }
+
+// A superseded stale approval must not cover downstream playbooks via
+// its_approval_also_approves_in_the_same_session: otherwise a stale approval
+// and its re-asked approval would each cover downstream playbooks, breaking
+// the once-each rule.
+func TestStaleApprovalDoesNotCoverDownstreamPlaybook(t *testing.T) {
+	parallelStartingProcesses(t)
+	r, runner := approvalCoversRig(t, "")
+	_, _, ask := coversSession(t, r, "db01")
+	ask(replaceFailedServers, "production")
+	first := waitingRows(t, r.a)[0]
+	if err := r.a.ApprovePlaybookRun(context.Background(), r.p, first.id); err != nil {
+		t.Fatal(err)
+	}
+	// Mark the approval stale (as happens when a newer commit supersedes it
+	// before execution and a fresh approval is requested).
+	if _, err := r.a.Store.db.Exec(`UPDATE triage_agent_playbook_runs_waiting_for_a_person SET state=? WHERE id=?`, approvalStale, first.id); err != nil {
+		t.Fatal(err)
+	}
+	answer := ask(listedEveryServer, "production")
+	if answer.Outcome != triageagent.WaitsForAPerson || !strings.HasSuffix(answer.Message, approvalAskedText(true)) {
+		t.Fatalf("downstream playbook should require its own approval after stale parent approval: %+v", answer)
+	}
+	rows := waitingRows(t, r.a)
+	if len(rows) != 2 || rows[1].state != approvalOpen || rows[1].coveredBy != "" {
+		t.Fatalf("stale approval covered downstream playbook: %+v", rows)
+	}
+	runApprovedPlaybooks(t, r.a)
+	noRunnerCall(t, runner)
+}

@@ -252,10 +252,10 @@ SELECT a.occurred_at AS t FROM deliveries d
  JOIN pushover_receipt_incidents ri ON ri.delivery_id=d.id
  JOIN incidents i ON i.id=ri.incident_id
  JOIN incident_actions a ON a.incident_id=i.id AND a.kind='claimed' AND a.actor='member:'||d.member_id AND a.message LIKE '%, who acknowledged the alert in Pushover'
- WHERE d.contact_method_id=? AND d.severity='sos' AND r.state='acknowledged' AND d.reason!=? AND i.source_id=?
+ WHERE d.contact_method_id=? AND d.contact_method_revision=(SELECT revision FROM contact_methods WHERE id=d.contact_method_id) AND d.severity='sos' AND r.state='acknowledged' AND d.reason!=? AND i.source_id=?
 UNION ALL
 SELECT d.created_at FROM deliveries d JOIN pushover_receipts r ON r.delivery_id=d.id
- WHERE d.contact_method_id=? AND d.purpose='contact_method_test' AND r.state='acknowledged' AND d.reason!=?)`,
+ WHERE d.contact_method_id=? AND d.contact_method_revision=(SELECT revision FROM contact_methods WHERE id=d.contact_method_id) AND d.purpose='contact_method_test' AND r.state='acknowledged' AND d.reason!=?)`,
 		contactMethodID, pushoverAcknowledgementFromAnotherUserReason, testAlertSourceID, contactMethodID, pushoverAcknowledgementFromAnotherUserReason).Scan(&at)
 	return deadlineTime(at), err
 }

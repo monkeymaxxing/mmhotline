@@ -911,9 +911,22 @@ func (a *App) trustCommitsThrough(ctx context.Context, p Principal, commitID str
 		message = fmt.Sprintf("Marked every commit through %s trusted, and %s that waited for review as reviewed.", short, countText(len(before), "commit", "commits"))
 	}
 	// The checkout moves forward through the one function, which also checks
-	// the commits after commitID.
+	// the commits after commitID. Trust has already committed, so any refresh
+	// failure (whether HEAD is still ahead of commitID or origin is
+	// unreachable) is reported alongside the grant confirmation rather than
+	// discarding it.
 	if _, err := systemsrepository.UpdateFromOrigin(ctx, directory, a.trustedCommit(nil)); err != nil {
-		return CommitCheck{}, "", err
+		var note string
+		if errors.Is(err, systemsrepository.ErrCheckoutAheadOfTrustedCommit) {
+			note = "MMHotline's copy of the systems repository is still checked out at a commit ahead of the trusted commit; review the remaining commits or reset the copy before running playbooks."
+		} else {
+			note = "MMHotline could not refresh its copy of the systems repository afterwards (" + err.Error() + "); it will refresh at the next check."
+		}
+		if message == "" {
+			message = note
+		} else {
+			message += " " + note
+		}
 	}
 	check, err := a.checkCommitsThrough(ctx, commitID)
 	return check, message, err

@@ -1146,3 +1146,66 @@ func TestFailingPersonalContactMethodNoticeNamesTheOwnerNotTheDestination(t *tes
 		t.Fatalf("title %q, want %q", title, want)
 	}
 }
+
+// Once a Pushover contact method's destination (user key or device) is changed
+// or the contact method is deleted, an acknowledgement from the old phone must
+// close the receipt without claiming any live SOS or stopping escalation.
+func TestReplacedOrDeletedPushoverMethodCannotClaimLiveSOS(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"replaced_key", "replaced_device", "deleted"} {
+		t.Run(scenario, func(t *testing.T) {
+			r := newPushoverRig(t)
+			ctx := context.Background()
+			fields := map[string]string{"pushover_user_key": fakesendingservices.PushoverUserKey}
+			if scenario == "replaced_device" {
+				fields["pushover_device_name"] = "phone"
+			}
+			c, err := r.a.SaveContactMethod(ctx, r.principal, ContactMethodInput{ContactMethodType: "pushover_notification", Fields: fields, Subscriptions: []string{"sos", "warn", "info"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.dispatch(t)
+
+			incidentID := r.sos(t, "Database down")
+			r.dispatch(t)
+			receipts := r.fake.PushoverReceipts()
+			if len(receipts) != 1 {
+				t.Fatalf("expected 1 receipt, got %d", len(receipts))
+			}
+
+			switch scenario {
+			case "replaced_key":
+				if _, err := r.a.SaveContactMethod(ctx, r.principal, ContactMethodInput{ID: c.ID, ExpectedRevision: c.Revision, ContactMethodType: "pushover_notification", Fields: map[string]string{"pushover_user_key": fakesendingservices.PushoverOtherUserKey}, Subscriptions: []string{"sos", "warn", "info"}}); err != nil {
+					t.Fatal(err)
+				}
+			case "replaced_device":
+				if _, err := r.a.SaveContactMethod(ctx, r.principal, ContactMethodInput{ID: c.ID, ExpectedRevision: c.Revision, ContactMethodType: "pushover_notification", Fields: map[string]string{"pushover_user_key": fakesendingservices.PushoverUserKey, "pushover_device_name": "tablet"}, Subscriptions: []string{"sos", "warn", "info"}}); err != nil {
+					t.Fatal(err)
+				}
+			case "deleted":
+				if err := r.a.RemoveContactMethod(ctx, r.principal, c.ID, c.Revision); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// Old phone acknowledges the already-sent emergency notification.
+			if err := r.fake.PushoverAcknowledge(receipts[0].Receipt); err != nil {
+				t.Fatal(err)
+			}
+			// Advance past NextPollAt so ProcessPushoverReceipt polls the due
+			// receipt before cancelling, exercising acknowledgePushoverReceipt.
+			r.advance(10 * time.Second)
+			r.poll(t)
+
+			r.status(t, incidentID, "open")
+			var receiptState string
+			var nextPoll int64
+			if err := r.a.Store.db.QueryRow(`SELECT state,next_poll_at FROM pushover_receipts WHERE receipt=?`, receipts[0].Receipt).Scan(&receiptState, &nextPoll); err != nil {
+				t.Fatal(err)
+			}
+			if receiptState != "acknowledged" || nextPoll != 0 {
+				t.Fatalf("obsolete receipt not closed cleanly: state=%q next_poll_at=%d", receiptState, nextPoll)
+			}
+		})
+	}
+}

@@ -133,6 +133,18 @@ func TestEditSettingsSecretReportsTheKeysOwnProblemWithoutTheValue(t *testing.T)
 	if len(problems) != 1 || problems[0].KeyPath != "alert_sources[monitoring].signing_secrets[0]" || strings.Contains(problems[0].String(), "Zq7") {
 		t.Fatalf("problems=%v", problems)
 	}
+	// mail_server.smtp_password validates its own value (rejecting embedded
+	// newlines and control characters) while allowing password-before-username
+	// setup because other mail_server checks stay on sending_services.mail_server.
+	for _, invalid := range []string{"line1\nline2", "pass\x07word"} {
+		_, problems, err := EditSettingsSecret([]byte(setSecretFile), "sending_services.mail_server.smtp_password", invalid)
+		if err != nil || len(problems) != 1 || problems[0].KeyPath != "sending_services.mail_server.smtp_password" || strings.Contains(problems[0].String(), invalid) {
+			t.Fatalf("smtp_password %q: problems=%v err=%v", invalid, problems, err)
+		}
+	}
+	if _, problems, err := EditSettingsSecret([]byte(setSecretFile), "sending_services.mail_server.smtp_password", "valid-smtp-password"); err != nil || len(problems) != 0 {
+		t.Fatalf("valid smtp_password before smtp_user_name: problems=%v err=%v", problems, err)
+	}
 }
 
 func TestEditSettingsSecretReplacesThePlaceholderThenKeepsTheEarlierSigningSecret(t *testing.T) {

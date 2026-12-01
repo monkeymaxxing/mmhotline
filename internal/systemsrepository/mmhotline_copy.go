@@ -70,13 +70,24 @@ type MayPush func() error
 // application's commit check answers it.
 type TrustedCommit func(ctx context.Context, originCommitID string) (string, error)
 
+// ErrCheckoutAheadOfTrustedCommit is returned when MMHotline's working-tree
+// HEAD is ahead of or diverged from the trusted commit. MMHotline never resets
+// its copy backward, so it preserves the checkout and refuses to proceed.
+var ErrCheckoutAheadOfTrustedCommit = errors.New("systems repository copy is ahead of or diverged from the trusted commit")
+
+// ErrLocalCommitsMissingFromOrigin is returned when MMHotline's local branch
+// has commits that origin's branch lacks (for example after an origin rewind).
+var ErrLocalCommitsMissingFromOrigin = errors.New("systems repository copy has commits missing from origin")
+
 // bringCheckoutForward is the one place MMHotline moves the working tree of
 // its copy: forward to the trusted commit for originCommitID, never past it
 // and never back. Origin's branch ref may be ahead; the checkout, which MMX,
 // mmx explain, mmx nodes, and every read of MMHotline's copy use, holds no
 // commit that waits for a person's review. It returns why the working tree
-// stayed where it was, or "" when it is at the trusted commit. The caller
-// holds the copy's lock.
+// stayed where it was, or "" when it is at the trusted commit. When target is
+// non-empty and HEAD is not at or behind target, it returns
+// ErrCheckoutAheadOfTrustedCommit without moving HEAD back. The caller holds
+// the copy's lock.
 func bringCheckoutForward(ctx context.Context, directory, branch, originCommitID string, trusted TrustedCommit) (notMovedBecause string, err error) {
 	target, err := trusted(ctx, originCommitID)
 	if err != nil {
@@ -85,7 +96,7 @@ func bringCheckoutForward(ctx context.Context, directory, branch, originCommitID
 	if target == "" {
 		return "no commit of origin's " + branch + " is trusted yet: each commit waits for a person's review", nil
 	}
-	return fastForwardWorkingTree(ctx, directory, branch, target), nil
+	return fastForwardWorkingTree(ctx, directory, branch, target)
 }
 
 // UpdateFromOrigin fetches origin's branch into MMHotline's copy at
@@ -112,7 +123,7 @@ func UpdateFromOrigin(ctx context.Context, directory string, trusted TrustedComm
 			return err
 		}
 		if !behind {
-			return fmt.Errorf("the %s branch of MMHotline's copy of the systems repository has commits missing from origin; a person must push or remove the local commits", branch)
+			return fmt.Errorf("%w: the %s branch of MMHotline's copy of the systems repository has commits missing from origin; a person must push or remove the local commits", ErrLocalCommitsMissingFromOrigin, branch)
 		}
 		// A run's bundle never comes from the working tree, so a working
 		// tree left behind, such as for uncommitted changes, harms nothing.
@@ -531,6 +542,10 @@ func pushAgentCommits(ctx context.Context, directory, branch, agentCommitID stri
 		// A plain push: Git refuses it when origin moved since the fetch.
 		_, pushErr := runGit(ctx, directory, nil, "push", "--quiet", "origin", target+":refs/heads/"+branch)
 		if pushErr == nil {
+			// Keep the remote-tracking ref aligned with the push so subsequent
+			// working-tree trust checks see the pushed tip even when origin's
+			// fetch refspec is non-default.
+			_, _ = runGit(ctx, directory, nil, "update-ref", "refs/remotes/origin/"+branch, target)
 			// A record that fails to write only makes a later change of the
 			// agent's to these files wait for a person.
 			_ = recordPushedAgentCommits(ctx, directory, originCommit, agentCommitID)
@@ -595,23 +610,43 @@ func fetchOrigin(ctx context.Context, directory, branch string) (string, error) 
 // fastForwardWorkingTree moves MMHotline's checked-out branch and working tree
 // to commit, which descends from the branch, only when the branch is still
 // checked out and no tracked file has uncommitted changes. It returns why it
-// left the working tree as it was, or "" when it moved it.
-func fastForwardWorkingTree(ctx context.Context, directory, branch, commit string) string {
+// left the working tree as it was, or "" when it moved it, and returns
+// ErrCheckoutAheadOfTrustedCommit (without moving HEAD back) if HEAD is not at
+// or behind commit before fast-forward or does not equal commit afterwards.
+func fastForwardWorkingTree(ctx context.Context, directory, branch, commit string) (string, error) {
+	head, err := commitID(ctx, directory, "HEAD")
+	if err != nil {
+		return "", err
+	}
+	atOrBehind, err := IsAncestor(ctx, directory, head, commit)
+	if err != nil {
+		return "", err
+	}
+	if !atOrBehind {
+		return "", fmt.Errorf("%w: HEAD is at %s, trusted commit is %s; a person must review the commits or reset MMHotline's copy", ErrCheckoutAheadOfTrustedCommit, head, commit)
+	}
 	if current, err := checkedOutBranch(ctx, directory); err != nil || current != branch {
-		return fmt.Sprintf("MMHotline's copy of the systems repository no longer has branch %s checked out", branch)
+		return fmt.Sprintf("MMHotline's copy of the systems repository no longer has branch %s checked out", branch), nil
 	}
 	// GIT_OPTIONAL_LOCKS=0 keeps a read from updating the index.
 	changes, err := runGit(ctx, directory, []string{"GIT_OPTIONAL_LOCKS=0"}, "status", "--porcelain", "--untracked-files=no")
 	if err != nil {
-		return "MMHotline could not check the systems repository copy for uncommitted changes: " + err.Error()
+		return "MMHotline could not check the systems repository copy for uncommitted changes: " + err.Error(), nil
 	}
 	if changes != "" {
-		return "MMHotline's copy of the systems repository has uncommitted changes to tracked files"
+		return "MMHotline's copy of the systems repository has uncommitted changes to tracked files", nil
 	}
 	if _, err := runGit(ctx, directory, nil, "merge", "--ff-only", "--quiet", commit); err != nil {
-		return "MMHotline's copy of the systems repository could not be fast-forwarded: " + err.Error()
+		return "MMHotline's copy of the systems repository could not be fast-forwarded: " + err.Error(), nil
 	}
-	return ""
+	afterHead, err := commitID(ctx, directory, "HEAD")
+	if err != nil {
+		return "", err
+	}
+	if afterHead != commit {
+		return "", fmt.Errorf("%w: HEAD is at %s after fast-forward, not the trusted commit %s", ErrCheckoutAheadOfTrustedCommit, afterHead, commit)
+	}
+	return "", nil
 }
 
 // datedNoteName is a triage session's note, such as
@@ -795,6 +830,60 @@ func ReadWorkingTree(ctx context.Context, directory string, read func(commitID s
 		}
 		if changes != "" {
 			return errors.New("MMHotline's copy of the systems repository has uncommitted changes")
+		}
+		return read(head)
+	})
+}
+
+// ReadTrustedWorkingTree is ReadWorkingTree after verifying under the copy's
+// lock that HEAD is on origin's tracked branch and at or behind the trusted
+// commit returned by trusted. It never moves HEAD backward and refuses if the
+// origin tracking ref is missing or unreadable, if HEAD has commits missing
+// from origin, or if HEAD is ahead of or diverged from the trusted commit.
+func ReadTrustedWorkingTree(ctx context.Context, directory string, trusted TrustedCommit, read func(commitID string) error) error {
+	return withCopyLock(ctx, directory, CopyLockOptions{}, func() error {
+		branch, err := checkedOutBranch(ctx, directory)
+		if err != nil {
+			return err
+		}
+		head, err := commitID(ctx, directory, "HEAD")
+		if err != nil {
+			return err
+		}
+		// GIT_OPTIONAL_LOCKS=0 keeps a read from updating the index.
+		changes, err := runGit(ctx, directory, []string{"GIT_OPTIONAL_LOCKS=0"}, "status", "--porcelain", "--untracked-files=no")
+		if err != nil {
+			return fmt.Errorf("check MMHotline's copy of the systems repository for uncommitted changes: %w", err)
+		}
+		if changes != "" {
+			return errors.New("MMHotline's copy of the systems repository has uncommitted changes")
+		}
+		if trusted != nil {
+			originCommit, err := commitID(ctx, directory, "refs/remotes/origin/"+branch)
+			if err != nil {
+				return fmt.Errorf("read origin's %s tracking ref in MMHotline's copy of the systems repository: %w", branch, err)
+			}
+			onOrigin, err := IsAncestor(ctx, directory, head, originCommit)
+			if err != nil {
+				return err
+			}
+			if !onOrigin {
+				return fmt.Errorf("%w: the %s branch of MMHotline's copy of the systems repository has commits missing from origin; a person must push or remove the local commits", ErrLocalCommitsMissingFromOrigin, branch)
+			}
+			target, err := trusted(ctx, originCommit)
+			if err != nil {
+				return err
+			}
+			if target == "" {
+				return fmt.Errorf("%w: no commit of origin's %s is trusted yet: each commit waits for a person's review", ErrCheckoutAheadOfTrustedCommit, branch)
+			}
+			atOrBehind, err := IsAncestor(ctx, directory, head, target)
+			if err != nil {
+				return err
+			}
+			if !atOrBehind {
+				return fmt.Errorf("%w: HEAD is at %s, trusted commit is %s; a person must review the commits or reset MMHotline's copy", ErrCheckoutAheadOfTrustedCommit, head, target)
+			}
 		}
 		return read(head)
 	})

@@ -243,6 +243,10 @@ func runManagementCommand(group string, args []string) error {
 		// The check fetches under the copy's lock, which an MMX run can
 		// hold for up to an hour; the command waits as long as MMX runs do.
 		result, err = sendCommandWithTimeout(context.Background(), *socket, request, 0)
+	} else if group == "down-alarm" && action == "send-test" {
+		// The test checks in, waits for the Worker's test sends (up to 30s on
+		// the Worker), and cancels Pushover emergency repeats afterwards.
+		result, err = sendCommandWithTimeout(context.Background(), *socket, request, 2*time.Minute)
 	} else {
 		result, err = sendCommand(*socket, request)
 	}
