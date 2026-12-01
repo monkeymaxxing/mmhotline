@@ -48,17 +48,14 @@ simple server systems.
 | [doubleshell](https://github.com/monkeymaxxing/doubleshell) | Carries SSH over WireGuard so you can close port 22 to the internet without a laptop VPN |
 | [Monkeymaxxing Stack](https://github.com/monkeymaxxing/monkeymaxxing-stack) | Instructions for your coding agent that build and run a whole production system with the tools above |
 
-You need none of the other tools to use MMHotline. Any tool that can send a
-signed HTTP request can send alerts to MMHotline. MMWatchdog has MMHotline
-sending built in: give it MMHotline's alert intake address, the alert source
-ID, and the signing secret.
+You don't need any of the other tools to use MMHotline. Any tool that can send a
+signed HTTP request can send alerts to MMHotline. MMWatchdog has built-in support for sending alerts to MMHotline: give it MMHotline's alert intake address, the alert source ID, and the signing secret.
 
 ## Why MMHotline
 
 ### Why on-call software instead of an alerts channel
 
-The first alerting of many teams is a chat channel or an email list: a
-script or a monitoring tool posts every problem there. A coding agent will
+Many teams start by sending alerts to a chat channel or an email list: a script or a monitoring tool posts every problem there. A coding agent will
 often set this up too, because one line does it:
 
 ```sh
@@ -116,9 +113,7 @@ on_call_schedule:
   first_start_date: "2026-11-02"
 ```
 
-In this example, Carlos is on call this week, and Barbara is the backup. The
-one minute before the backup is contacted is short, to keep the example
-short. The install guide uses five minutes.
+In this example, Carlos is on call this week, and Barbara is the backup. The one-minute wait before contacting the backup is only for this example; the install guide uses five minutes.
 
 Now a monitoring tool sends an SOS: `myapp` does not answer on the server
 `app01`. On the MMHotline server, `sudo mmhotline incidents list` shows the
@@ -177,17 +172,14 @@ MMHotline differs in these ways:
 - **You run it.** PagerDuty is a hosted service. MMHotline is one program
   on your own server, and its data is one [SQLite](https://sqlite.org/) database file on that
   server.
-- **No price for each person.** PagerDuty's incident-management plans are
-  priced for each user, after a free plan for up to 5 users
+- **No per-user pricing.** PagerDuty's incident-management plans are priced per user, after a free plan for up to 5 users
   ([PagerDuty's pricing](https://www.pagerduty.com/pricing/), read on
   2026-11-15). MMHotline is free. You pay only the sending services that
   you choose, such as Pushover for emergency alerts or [Twilio](https://www.twilio.com/) for phone
   calls.
 - **Your coding agent can answer first.** MMHotline can give each `warn`
   and `sos` alert to your own Claude or Codex before it wakes a person.
-- **One team for each installation.** MMHotline has no routing of alerts
-  between several teams. A company with several teams runs one MMHotline
-  for each team.
+- **One team per installation.** MMHotline doesn't route alerts between teams. A company with several teams runs one MMHotline per team.
 
 ## What you get
 
@@ -236,9 +228,7 @@ sandbox. The triage agent cannot read MMHotline's database or the secrets
 of the sending services, unless the team lets it run every fix without a
 person
 ([why](docs/how-to/decide-what-the-triage-agent-may-do.md#set-the-rules)).
-Every connection it opens from MMHotline's server goes through a proxy that
-logs it. On the team's servers it logs in as the user `triage`, and a
-connection that a command there opens does not pass the proxy. The triage
+Every connection the triage agent opens from MMHotline's server goes through a logging proxy. On the team's servers, the agent logs in as the user `triage`, and connections opened by commands on those servers don't go through that proxy. The triage
 agent is optional.
 
 ### The right alert wakes the right person
@@ -269,9 +259,7 @@ A schedule can go by the day of the week, by the hour of the day, or by a
 weekly rotation. For anything else, a custom schedule is a short program in
 [Starlark](https://github.com/bazelbuild/starlark), a language that reads like Python.
 
-A person who is away sets their own unavailability on the "On call" page,
-and a colleague can take over on-call for a time. Both end at the time that
-the person sets.
+A person who is away sets their own unavailability on the "On call" page, and a colleague can cover on-call temporarily. Both end automatically at the chosen end time.
 
 ### It notices when a tool goes silent
 
@@ -310,8 +298,7 @@ Choose another tool when you need one of these:
 
 - **Team pages without Cloudflare.** People open MMHotline's pages after
   signing in through Cloudflare Access, which needs a Cloudflare account
-  and a domain whose DNS Cloudflare manages. MMHotline still wakes phones
-  without it, so a first test needs no Cloudflare.
+  and a domain whose DNS Cloudflare manages. MMHotline still wakes phones without Cloudflare, so you don't need a Cloudflare account for a first test.
 - **A hosted service.** MMHotline runs on a server that you keep running.
   PagerDuty and similar services run for you.
 - **Routing between several teams.** One MMHotline serves one team.
@@ -464,8 +451,7 @@ echo "Run the next steps from there: cd ~/mmhotline-$version/mmhotline-$version-
 ```
 
 It prints `mmhotline-0.8.1-linux-amd64.tar.gz: OK` (`arm64` on an ARM
-server) and where it unpacked. The block cannot move your shell, so go to
-the unpacked folder yourself:
+server) and where it unpacked. The block runs in a subshell so it can't change your working directory - go to the unpacked folder yourself:
 
 ```sh
 cd ~/mmhotline-0.8.1/mmhotline-0.8.1-linux-*/
