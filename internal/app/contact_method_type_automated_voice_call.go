@@ -94,7 +94,7 @@ func (c *AutomatedVoiceCallContactMethodType) Send(ctx context.Context, m Contac
 	var markup string
 	switch m.Purpose {
 	case "contact_method_test":
-		markup = callMarkup(strings.Join(strings.Fields(m.Text), " ") + " " + testCallMessage)
+		markup = callMarkup(testCallMessage)
 	default:
 		titles := []string{m.Title}
 		if len(m.CombinedAlerts) > 0 {
@@ -259,7 +259,7 @@ func setCallResult(ctx context.Context, tx *sql.Tx, deliveryID, attemptID string
 
 // What the calls say. English only at launch, in the sending service's default
 // voice, with short sentences.
-const testCallMessage = "This is a test call from Hotline. Open Hotline to check the call result."
+const testCallMessage = "This is a test call from Hotline. Nothing is wrong. Open Hotline to check the call result."
 
 // sosCallMessage is what a call about one or several SOS incidents says.
 func sosCallMessage(team string, titles []string, pushoverSetUp bool) string {

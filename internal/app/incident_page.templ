@@ -27,9 +27,6 @@ templ incidentHeading(frame pageFrame, page incidentPage) {
 			}
 		</div>
 		<h1>@withBreaksAfterSeparators(page.DisplayTitle)</h1>
-		if page.DisplayTitle != "" && page.DisplayTitle != page.Incident.Title {
-			<p class="small faint alert-original">Original alert: @withBreaksAfterSeparators(page.Incident.Title)</p>
-		}
 		<p id="incident-opened" data-live class="meta faint">Opened { frame.Clock(page.Incident.CreatedAt) }, { frame.RelativeTime(page.Incident.CreatedAt) } · sent by { page.SentBy }</p>
 		if page.ApprovalRequestID != "" {
 			<p class="meta">MMHotline raised this SOS to wake the person on call: a playbook run waits for the team's approval. <a href={ "/approvals/" + page.ApprovalRequestID }>Open the approval request</a></p>
@@ -195,7 +192,7 @@ templ incidentBody(frame pageFrame, page incidentPage) {
 								<ol class="timeline">
 									for _, step := range run.Steps {
 										<li class="agent"><time>{ frame.Clock(step.OccurredAt) }</time><span class="dot"></span>
-											<div><span class="faint small">{ step.Kind }</span><pre>{ step.Text }</pre></div>
+											<div><span class="faint small">{ step.PageKind() }</span><pre>{ step.Text }</pre></div>
 										</li>
 									}
 									if len(run.Steps) == 0 {
@@ -230,6 +227,10 @@ templ incidentBody(frame pageFrame, page incidentPage) {
 							if page.Incident.SenderIncidentKey != "" {
 								<dt>Sender incident key</dt>
 								<dd><code>@withBreaksAfterSeparators(page.Incident.SenderIncidentKey)</code></dd>
+							}
+							if page.DisplayTitle != "" && page.DisplayTitle != page.Incident.Title {
+								<dt>Original alert title</dt>
+								<dd><code>@withBreaksAfterSeparators(page.Incident.Title)</code></dd>
 							}
 							<dt>Opening alert ID</dt>
 							<dd><a href={ "/alerts/" + page.Incident.OpeningAlertID }><code>{ page.Incident.OpeningAlertID }</code></a></dd>
@@ -271,10 +272,6 @@ templ incidentBody(frame pageFrame, page incidentPage) {
 					<dl class="kv">
 						<dt>Sent by</dt>
 						<dd>{ capitalize(page.SentBy) }</dd>
-						if page.Incident.SenderIncidentKey != "" {
-							<dt>Sender incident key</dt>
-							<dd><code>@withBreaksAfterSeparators(page.Incident.SenderIncidentKey)</code></dd>
-						}
 						<dt>The alert</dt>
 						<dd><a href={ "/alerts/" + page.Incident.OpeningAlertID }>Open the alert</a></dd>
 						if page.LaterAlerts != 0 {
@@ -414,7 +411,7 @@ templ incidentTriageAgentPanel(frame pageFrame, page incidentPage) {
 			}
 			<p class="muted">
 				if page.TriageSession.Phase == "ended" {
-					The triage session ended at { frame.Clock(page.TriageSession.Ended) }: { page.TriageSession.EndedBecause }
+					The triage session ended at { frame.Clock(page.TriageSession.Ended) }: { page.TriageSession.PageEndReason() }
 				} else if page.TriageSession.Phase == "working" {
 					The triage agent is looking into the incident now. See “The triage agent's steps” below.
 				} else {

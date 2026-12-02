@@ -261,7 +261,7 @@ func TestPublicWorkflowEmailSOSClaimResolutionAndRestart(t *testing.T) {
 	sink := &workflowEmailSink{}
 	h.drain(sink)
 	messages := sink.snapshot()
-	if len(messages) != 1 || messages[0].Purpose != "contact_method_test" || !strings.Contains(messages[0].Text, "Alex <Admin> added this contact method") {
+	if len(messages) != 1 || messages[0].Purpose != "contact_method_test" || !strings.Contains(messages[0].Text, "This is a test message from MMHotline") {
 		t.Fatalf("save test: %+v", messages)
 	}
 

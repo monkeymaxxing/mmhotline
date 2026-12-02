@@ -143,7 +143,7 @@ func TestReadOnlyCommandsShowWhatHappened(t *testing.T) {
 		// Its alerts, newest first: the approval request, the agent's
 		// report, and the SOS that opened it.
 		incident := result.Incident
-		if incident == nil || incident.IncidentID != sos.IncidentID || incident.TriageSessionID == "" || len(incident.Alerts) != 3 || !strings.HasPrefix(incident.Alerts[0].Title, "Approval needed to run "+rebootPlaybook) || incident.Alerts[1].Message != "The disk of app002 is full of old logs." || incident.Alerts[2].AlertID != sos.ID {
+		if incident == nil || incident.IncidentID != sos.IncidentID || incident.TriageSessionID == "" || len(incident.Alerts) != 3 || !strings.HasPrefix(incident.Alerts[0].Title, "Approval needed to run "+playbookTitle(rebootPlaybook)) || incident.Alerts[1].Message != "The disk of app002 is full of old logs." || incident.Alerts[2].AlertID != sos.ID {
 			t.Fatalf("incident: %s", raw)
 		}
 		sessionID = incident.TriageSessionID

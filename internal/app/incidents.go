@@ -539,7 +539,7 @@ func resolveIncidentTx(ctx context.Context, tx *sql.Tx, i Incident, actor, resol
 	if i.SourceID == testAlertSourceID {
 		return i, nil
 	}
-	title, message, err := resolvedSOSText(ctx, tx, i)
+	title, message, err := resolvedSOSText(ctx, tx, i, resolvingAlertID, actorName, how, note, at)
 	if err != nil {
 		return i, err
 	}
@@ -694,7 +694,8 @@ func (a *App) EscalateIncident(ctx context.Context, p Principal, id, targetMembe
 			return err
 		}
 		bestEffort(ctx, tx, "manual_escalation_notice", func() error {
-			return RecordSystemAlert(ctx, tx, "member:"+m.ID, i.ID, "warn", truncateRunes(m.Name+" asked MMHotline to contact "+targetName+" about an SOS incident: "+i.Title, 256), fmt.Sprintf("%s escalated the SOS incident “%s” to %s, so MMHotline contacts %s now.", m.Name, i.Title, targetName, targetName), now)
+			title := humanizeAlertTitle(i.Title)
+			return RecordSystemAlert(ctx, tx, "member:"+m.ID, i.ID, "warn", truncateRunes(m.Name+" asked MMHotline to contact "+targetName+" about an SOS incident: "+title, 256), fmt.Sprintf("%s escalated the SOS incident “%s” to %s, so MMHotline contacts %s now.", m.Name, title, targetName, targetName), now)
 		})
 		return queueSOSEscalation(ctx, tx, &i, now)
 	})
@@ -900,7 +901,11 @@ func reconcileIncident(ctx context.Context, tx *sql.Tx, i Incident, c Coverage, 
 			}
 		}
 		bestEffort(ctx, tx, "sos_escalation_notice", func() error {
-			return RecordSystemAlert(ctx, tx, "system", i.ID, "warn", truncateRunes("Nobody claimed an SOS incident in time, so MMHotline contacts "+targetName+": "+i.Title, 256), fmt.Sprintf("Nobody claimed the SOS incident “%s” in time, so MMHotline escalated it to %s.", i.Title, targetName), now)
+			title := humanizeAlertTitle(i.Title)
+			if overdue {
+				return RecordSystemAlert(ctx, tx, "system", i.ID, "warn", truncateRunes("Nobody claimed an SOS incident in time, so MMHotline contacts "+targetName+": "+title, 256), fmt.Sprintf("Nobody claimed the SOS incident “%s” in time, so MMHotline escalated it to %s.", title, targetName), now)
+			}
+			return RecordSystemAlert(ctx, tx, "system", i.ID, "warn", truncateRunes("On-call availability changed, so MMHotline contacts "+targetName+": "+title, 256), fmt.Sprintf("On-call availability changed for the SOS incident “%s”, so MMHotline now contacts %s.", title, targetName), now)
 		})
 		force = true
 	} else if i.Step == "everyone_available" {

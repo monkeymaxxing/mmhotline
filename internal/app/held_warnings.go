@@ -341,7 +341,7 @@ func deliverHeldWarn(ctx context.Context, tx *sql.Tx, alertID string, at time.Ti
 		return err
 	}
 	e.ReceivedAt, e.HappenedAt = time.Unix(received, 0).UTC(), deadlineTime(happened)
-	notes := strings.TrimSpace(e.Notes + " MMHotline held this warning for the triage agent from " + e.ReceivedAt.Format("15:04") + " UTC to " + at.UTC().Format("15:04") + " UTC.")
+	notes := strings.TrimSpace(e.Notes + " MMHotline held this warning for the triage agent from " + teamClockTime(ctx, tx, e.ReceivedAt, at) + " to " + teamClockTime(ctx, tx, at, at) + ".")
 	if err = QueueNotification(ctx, tx, Notification{Key: alertID, AlertID: alertID, Severity: "warn", Title: e.Title, Message: e.Message, Notes: notes, Purpose: notificationPurpose(e.SourceID), HappenedAt: e.HappenedAt, At: at}); err != nil {
 		return err
 	}
@@ -535,7 +535,7 @@ type HeldWarn struct {
 // JoinedSentence is the plain statement of the hold of a warn that waits
 // with an SOS, with the time its wait ends, already written for the page.
 func (h HeldWarn) JoinedSentence(until string) string {
-	return "MMHotline holds this warning with the SOS the triage agent is handling (" + h.SOSTitle + "); it reaches people if the person on call is woken, or at " + until + ", unless the agent's report names it or it resolves first."
+	return "MMHotline holds this warning with the SOS the triage agent is handling (" + humanizeAlertTitle(h.SOSTitle) + "); it reaches people if the person on call is woken, or at " + until + ", unless the agent's report names it or it resolves first."
 }
 
 // Sentence is the plain statement of the hold, without its times.

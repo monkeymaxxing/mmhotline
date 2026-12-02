@@ -23,6 +23,7 @@ type phoneRig struct {
 	server          *httptest.Server
 	sendingServices *TwilioSendingService
 	advance         func(time.Duration)
+	saveTestCallIDs map[string]bool
 }
 
 const barbaraNumber = "+15555550123"
@@ -98,7 +99,7 @@ func (r *phoneRig) phoneMethods(t *testing.T, p Principal, number string) Contac
 func (r *phoneRig) callsTo(number string) []fakesendingservices.PhoneCall {
 	var found []fakesendingservices.PhoneCall
 	for _, c := range r.fake.PhoneCalls() {
-		if c.To == number && !strings.Contains(c.Markup, " added this contact method at ") {
+		if c.To == number && !r.saveTestCallIDs[c.IDFromSendingService] {
 			found = append(found, c)
 		}
 	}
@@ -114,6 +115,10 @@ func (r *phoneRig) addPhone(t *testing.T, p Principal, number string) ContactMet
 	}
 	r.dispatchTeam(t)
 	calls := r.fake.PhoneCalls()
+	if r.saveTestCallIDs == nil {
+		r.saveTestCallIDs = map[string]bool{}
+	}
+	r.saveTestCallIDs[calls[len(calls)-1].IDFromSendingService] = true
 	if _, err := r.fake.AnswerCall(calls[len(calls)-1].IDFromSendingService, fakesendingservices.CallAnswered); err != nil {
 		t.Fatal(err)
 	}

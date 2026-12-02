@@ -74,7 +74,7 @@ func replacementSession(t *testing.T, r *triageHoldRig) (Alert, fakeTriageRun, *
 // startWarnings lists the warn alerts that announce a server replacement.
 func startWarnings(t *testing.T, a *App) []Alert {
 	t.Helper()
-	rows, err := a.Store.db.Query(`SELECT id,title,message,incident_id FROM alerts WHERE severity='warn' AND title LIKE 'Your site is down: %' ORDER BY sequence`)
+	rows, err := a.Store.db.Query(`SELECT id,title,message,incident_id FROM alerts WHERE severity='warn' AND (title LIKE 'Server replacement started: %' OR title LIKE 'Your site is down: %') ORDER BY sequence`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func (r *triageHoldRig) oneStartWarning(t *testing.T, sos Alert, startedAt time.
 	t.Helper()
 	warnings := startWarnings(t, r.a)
 	want := fmt.Sprintf("The triage agent is replacing the server. You will be woken only if the replacement fails or is not done by %s UTC. Follow the steps on the incident's page.", startedAt.Add(time.Duration(minutes)*time.Minute).UTC().Format("15:04"))
-	if len(warnings) != 1 || warnings[0].Title != "Your site is down: The server db02 stopped answering" || warnings[0].Message != want || warnings[0].IncidentID != sos.IncidentID {
+	if len(warnings) != 1 || warnings[0].Title != "Server replacement started: The server db02 stopped answering" || warnings[0].Message != want || warnings[0].IncidentID != sos.IncidentID {
 		t.Fatalf("start warnings %+v; want one about the SOS: %q", warnings, want)
 	}
 }
@@ -181,7 +181,7 @@ func TestAServerReplacementKeepsTheSOSWaitingUntilItsAlertResolves(t *testing.T)
 	// The warn alert reaches the person at normal priority, with the link.
 	var heard bool
 	for _, m := range r.fake.PushoverMessages() {
-		heard = heard || m.UserKey == fakesendingservices.PushoverUserKey && m.Title == "[Warning] Your site is down: The server db02 stopped answering" && m.Priority == 0 && strings.HasSuffix(m.URL, "/incidents/"+sos.IncidentID)
+		heard = heard || m.UserKey == fakesendingservices.PushoverUserKey && m.Title == "[Warning] Server replacement started: The server db02 stopped answering" && m.Priority == 0 && strings.HasSuffix(m.URL, "/incidents/"+sos.IncidentID)
 	}
 	if !heard {
 		t.Fatalf("the person on call did not get the start warning: %+v", r.fake.PushoverMessages())
@@ -227,8 +227,8 @@ func TestAServerReplacementKeepsTheSOSWaitingUntilItsAlertResolves(t *testing.T)
 	// title, and no emergency.
 	for _, key := range []string{fakesendingservices.PushoverUserKey, fakesendingservices.PushoverOtherUserKey} {
 		want := []string{
-			"0 [Warning] Your site is down: The server db02 stopped answering | The triage agent is replacing the server. You will be woken only if the replacement fails or is not done by " + r.start.Add(11*time.Minute).UTC().Format("15:04") + " UTC. Follow the steps on the incident's page.",
-			"0 [Resolved SOS] Your site works again: The server db02 stopped answering | The triage agent's server replacement fixed it; nobody needed to be woken.",
+			"0 [Warning] Server replacement started: The server db02 stopped answering | The triage agent is replacing the server. You will be woken only if the replacement fails or is not done by " + r.start.Add(11*time.Minute).UTC().Format("15:04") + " UTC. Follow the steps on the incident's page.",
+			"0 [Resolved SOS] Server replaced: The server db02 stopped answering | The triage agent's server replacement fixed it; nobody needed to be woken.",
 		}
 		if got := r.pushoverAbout(sos.IncidentID, key); !reflect.DeepEqual(got, want) {
 			t.Fatalf("Pushover for %s:\n got %q\nwant %q", key, got, want)
@@ -277,14 +277,14 @@ func TestAnSOSThatWokeThePersonResolvesWithTheOrdinaryMessage(t *testing.T) {
 	admitSignedAlert(t, r.a, r.source, "resolved-sos", "The server db02 answers again", "db02")
 	r.at(t, 7*time.Minute)
 	got := r.pushoverAbout(sos.IncidentID, fakesendingservices.PushoverUserKey)
-	if len(got) == 0 || !strings.HasPrefix(got[len(got)-1], "-1 [Resolved SOS] The server db02 stopped answering | ") {
+	if len(got) == 0 || !strings.HasPrefix(got[len(got)-1], "-1 [Resolved SOS] The server db02 answers again | Resolved after ") {
 		t.Fatalf("Pushover: %q", got)
 	}
 }
 
 // A replacement whose wait ran out woke the person, so the end is the
-// ordinary resolved message under the SOS's own title, not the partner of
-// a warn that said nobody would be woken.
+// ordinary resolved message (with resolution summary and outage duration), not
+// the partner of a warn that said nobody would be woken.
 func TestAnSOSWokenAfterAReplacementResolvesWithTheOrdinaryMessage(t *testing.T) {
 	parallelStartingProcesses(t)
 	r := replacementRig(t, false)
@@ -299,11 +299,11 @@ func TestAnSOSWokenAfterAReplacementResolvesWithTheOrdinaryMessage(t *testing.T)
 	r.at(t, 13*time.Minute)
 	got := r.pushoverAbout(sos.IncidentID, fakesendingservices.PushoverUserKey)
 	for _, line := range got {
-		if strings.Contains(line, "works again") || strings.Contains(line, "nobody needed to be woken") {
+		if strings.Contains(line, "Server replaced:") || strings.Contains(line, "works again") || strings.Contains(line, "nobody needed to be woken") {
 			t.Fatalf("a woken person got the partner message: %q", got)
 		}
 	}
-	if len(got) == 0 || !strings.HasPrefix(got[len(got)-1], "0 [Resolved SOS] The server db02 stopped answering | ") {
+	if len(got) == 0 || !strings.HasPrefix(got[len(got)-1], "0 [Resolved SOS] The server db02 answers again | Resolved after ") {
 		t.Fatalf("Pushover: %q", got)
 	}
 }
@@ -643,7 +643,7 @@ func TestTheStartWarnSkipsTheOneAMinuteGrouping(t *testing.T) {
 	ask(replaceFailedServers)
 	r.at(t, time.Minute+2*time.Second)
 	for _, m := range r.fake.PushoverMessages() {
-		if strings.HasPrefix(m.Title, "[Warning] Your site is down") {
+		if strings.HasPrefix(m.Title, "[Warning] Server replacement started:") {
 			return
 		}
 	}
@@ -670,7 +670,7 @@ func TestTheEndMessageSkipsTheOneAMinuteGrouping(t *testing.T) {
 	admitSignedAlert(t, r.a, r.source, "resolved-sos", "The server db02 answers again", "db02")
 	r.at(t, 3*time.Minute+2*time.Second)
 	for _, m := range r.fake.PushoverMessages() {
-		if strings.HasPrefix(m.Title, "[Resolved SOS] Your site works again") {
+		if strings.HasPrefix(m.Title, "[Resolved SOS] Server replaced:") {
 			return
 		}
 	}

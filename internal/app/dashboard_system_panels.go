@@ -119,7 +119,7 @@ func (p systemPanels) ServersSummary() string {
 	}
 	switch {
 	case sos > 0 && warn == 0 && info == 0:
-		return strconv.Itoa(sos) + " of " + strconv.Itoa(all) + " urgent"
+		return strconv.Itoa(sos) + " of " + strconv.Itoa(all) + " SOS"
 	case warn > 0 && sos == 0 && info == 0:
 		if warn == 1 {
 			return "1 of " + strconv.Itoa(all) + " has a warning"
@@ -127,19 +127,19 @@ func (p systemPanels) ServersSummary() string {
 		return strconv.Itoa(warn) + " of " + strconv.Itoa(all) + " have warnings"
 	case info > 0 && sos == 0 && warn == 0:
 		if info == 1 {
-			return "1 of " + strconv.Itoa(all) + " has a notice"
+			return "1 of " + strconv.Itoa(all) + " has an info alert"
 		}
-		return strconv.Itoa(info) + " of " + strconv.Itoa(all) + " have notices"
+		return strconv.Itoa(info) + " of " + strconv.Itoa(all) + " have info alerts"
 	default:
 		var parts []string
 		if sos > 0 {
-			parts = append(parts, strconv.Itoa(sos)+" urgent")
+			parts = append(parts, strconv.Itoa(sos)+" SOS")
 		}
 		if warn > 0 {
 			parts = append(parts, countedNoun(warn, "warning", "warnings"))
 		}
 		if info > 0 {
-			parts = append(parts, countedNoun(info, "notice", "notices"))
+			parts = append(parts, countedNoun(info, "info", "info"))
 		}
 		return strings.Join(parts, " · ")
 	}
@@ -527,9 +527,13 @@ func groupServerChecks(checks []fleetViewAttention) []serverCheckGroup {
 			}
 			indexByCheck[rawCheck] = len(groups)
 		}
+		title := capitalize(strings.TrimSpace(check.WhatIsChecked))
+		if title == "" {
+			title = plainCheckName(rawCheck)
+		}
 		groups = append(groups, serverCheckGroup{
 			RawCheck: rawCheck,
-			Title:    plainCheckName(rawCheck),
+			Title:    title,
 			Findings: []serverFindingView{finding},
 		})
 	}
@@ -671,7 +675,7 @@ func serverCardClass(severity string) string {
 func serverSeverityLabel(severity string) string {
 	switch normalizeAttentionSeverity(severity) {
 	case "sos":
-		return "Urgent"
+		return "SOS"
 	case "warn":
 		return "Warning"
 	default:

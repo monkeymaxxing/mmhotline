@@ -361,7 +361,7 @@ func (a *App) askForPlaybookRunApproval(ctx context.Context, tx *sql.Tx, r appro
 	changes := r.serversItChanges()
 	in := GenericAlert{
 		Severity: "sos",
-		Title:    truncateRunes("Approval needed to run "+playbookInInventoryText(r.Playbook, r.Inventory)+changes, 256),
+		Title:    truncateRunes("Approval needed to run "+playbookTitle(r.Playbook)+" in "+inventoryText(r.Inventory)+changes, 256),
 		Message:  truncateRunes(reason+"\n\n"+why+"\n\nThe incident page shows a summary of the playbook run request. Approve or refuse the request on the approval page, which lists each step and the triage agent's full diagnosis: "+strings.TrimRight(a.WebURL, "/")+"/approvals/"+r.ID, maximumAlertMessageBytes/4),
 	}
 	alert, _, err := admitAlertAboutTriageRun(ctx, tx, r.TriageSessionID, r.RunID, playbookRunApprovalsActor, in, now)

@@ -304,6 +304,9 @@ frame's three levels: one loud part, normal panels, and quiet background facts.
     sees no such panel.
   - **MMHotline-down alarm**, when the team set up the MMHotline-down alarm
     ([what the team sees](mmhotline-down-alarm-and-status-page.md#what-the-team-sees)).
+- **Recent activity**, a compact live panel (`id="recent-activity"`) showing up
+  to 5 recent alerts and activity notices with links to their detail pages and
+  a link to **View all activity** (`/alerts?view=activity`).
 - **Servers**, then **Recent changes to the systems repository** beside the
   **Checklist**, described below, from data that already exists on the
   server.
@@ -353,8 +356,8 @@ urgent first, then `warn` warning, then `info` notice) and then alphabetically
 by server name.
 
 Each server needing attention gets a card styled for its worst severity: red
-for urgent (`sos`), amber for warning (`warn`), and neutral for info (`info`),
-with an explicit severity tag ("Urgent", "Warning", or "Info") beside the
+for SOS (`sos`), amber for Warning (`warn`), and neutral for Info (`info`),
+with an explicit severity tag ("SOS", "Warning", or "Info") beside the
 server name and group so color is never the sole indicator, and normal readable
 body text inside the card. A server's severity is the worst among its silence
 severity (when `state` is `silent`, from `silence_alert_severity` or
@@ -371,20 +374,21 @@ For a silent server, first show
 "Silent: the server's last report arrived at 09:50" (or "Silent: no report
 since the server joined" when no report has arrived), and prefix each
 last-known check heading with "Last known: ". Group checks that share a check
-key under one plain heading (for example, `disk/root_disk_usage` reads "Root
-disk usage" and `systemd_units/no_systemd_unit_has_failed` reads "No systemd
-unit has failed"), trim a repeated finding prefix from the message, and insert
-wrap opportunities after underscores and slashes so long identifiers do not
-break mid-word. Each card footer links to that server's alert history
-(`/alerts?q=<server>`) and, when raw check keys or trailing parenthetical URL
-references exist, folds them under "Technical details".
+key under one plain heading — preferring `what_is_checked` when the fleet view
+supplies it, otherwise humanizing the check slug (for example,
+`disk/root_disk_usage` reads "Root disk usage" and
+`systemd_units/no_systemd_unit_has_failed` reads "No systemd unit has failed"),
+trim a repeated finding prefix from the message, and insert wrap opportunities
+after underscores and slashes so long identifiers do not break mid-word. Each
+card footer links to that server's alert history (`/alerts?q=<server>`) and,
+when raw check keys or trailing parenthetical URL references exist, folds them
+under "Technical details".
 
 Healthy servers follow as small chips with names and groups, sorted by server
 name. The heading badge uses the matching severity color and plain wording:
 "Healthy" or "All 5 healthy" in green when all servers are healthy; single-
-severity counts such as "1 of 4 urgent", "2 of 4 have warnings", or "1 of 4
-has a notice"; or mixed counts such as "2 urgent · 1 warning" (including
-notices only when present).
+severity counts such as "1 of 4 SOS", "2 of 4 Warning", or "1 of 4 Info"; or
+mixed counts such as "2 SOS · 1 Warning" (including Info only when present).
 
 When the fleet hub sets findings aside after an investigation, one faint
 line follows the chips: "Set aside after an investigation: 1 finding on 2
@@ -497,7 +501,7 @@ unlisted JSON field.
 | `nodes[].this_node_is_in_node_groups` | The groups shown with the server, in plain words; empty or missing shows none |
 | `nodes[].last_report_received_at` | The time in a silent server's line |
 | `nodes[].silence_alert_severity`, `nodes[].report.alert_severity_when_this_node_goes_silent` | The severity (`sos`, `warn`, `info`) of a silent server when `state` is `silent`; missing defaults to `sos` |
-| `nodes[].report.summary.attention[]` | Each check that needs attention: `check`, `finding` (a failed unit or CVE, when present), `state`, `alert_severity` (`sos`, `warn`, `info`; missing defaults to `sos`), `since`, and `message` |
+| `nodes[].report.summary.attention[]` | Each check that needs attention: `check`, `what_is_checked` (plain-English check label, when present), `finding` (a failed unit or CVE, when present), `state`, `alert_severity` (`sos`, `warn`, `info`; missing defaults to `sos`), `since`, and `message` |
 | `set_aside_finding_count`, `nodes_with_set_aside_findings` | The set-aside line, when the count is above 0; missing (MMWatchdog before 0.2.0) shows none |
 
 The command's exit status is ignored: a fleet view exits nonzero while a
@@ -514,15 +518,20 @@ memory of the process that sends every alert.
 
 ## Alert log and details
 
-“Alert history” at `/alerts` lists alerts newest first, with severity labels
-Info, Warning, SOS, Resolved info, Resolved warning, and Resolved SOS. Each
-entry is a wrapping list item: severity, plain-English display title, receipt
-time using the frame's `clock` and relative time, and the named incident the
-alert opened, joined, resolved, or relates to. A source notice linked to an
-incident is “Related SOS incident”, because a notice does not open or join an
-incident. Alerts without an incident say “No SOS incident”. Notices are
-labelled “Notice from MMHotline”. Lists keep titles readable on a phone without
-squeezing dates into narrow table columns.
+“Alerts & Activity” at `/alerts` lists alerts and informational activity newest
+first, with severity labels Info, Warning, SOS, Cleared, Resolved, and Resolved
+SOS. Quick view tabs let a person switch between **All**, **Actionable (SOS &
+Warnings)** (`?view=actionable`), and **Activity (Info)** (`?view=activity`).
+The list (`id="alerts-list" data-live`) refreshes automatically every 10
+seconds. Each entry is a wrapping list item: severity, plain-English display
+title, a 1-line summary snippet, receipt time using the frame's `clock` and
+relative time, and the named incident the alert opened, joined, resolved, or
+relates to. A source notice linked to an incident is “Related SOS incident”,
+because a notice does not open or join an incident. Alerts without an incident
+omit redundant “No SOS incident” text. Notices are labelled “Notice from
+MMHotline”. When a triage report covers an alert on the same page, the raw
+duplicate report row is folded so the team reads one clean entry. Lists keep
+titles readable on a phone without squeezing dates into narrow table columns.
 
 Non-system alerts lead with plain English while keeping the exact raw title in
 the database:
@@ -530,35 +539,38 @@ the database:
 - When the triage agent has reported on the alert (directly via covered alerts,
   on a prior alert of the same `(source_id, sender_incident_key)` cycle for a
   resolved alert, or via a `triage_agent_report` incident action), `/alerts`
-  and `/alerts/{alert_id}` lead with the report's plain-English headline
-  (prefixed with “Resolved: ” for `resolved-*` alerts when not already
-  prefixed). `/alerts` marks such rows with “Explained by triage agent”.
+  and `/alerts/{alert_id}` lead with the report's plain-English headline.
+  `/alerts` marks such rows with “Explained by triage agent” (or “Handled
+  quietly by triage” when the warning was taken over without notifying anyone).
 - When no triage agent summary exists yet, raw `check_group/check_name`
   monitoring slugs inside non-system alert titles are humanized into plain
   words (for example, `disks/root_disk_usage` reads “Root disk usage”), while
   ordinary human titles, URLs, and file paths stay unchanged.
 - Whenever the displayed title differs from the stored raw alert title,
-  “Original alert: …” appears quietly underneath so technical details remain
-  scannable.
+  “Original alert title” is kept inside the collapsed “Alert IDs and sender
+  details” fold on `/alerts/{alert_id}` rather than cluttering list rows or
+  notifications.
 
-Search title/message, filter severity and receipt dates in the team's time
+Search title/message, filter by severity, source (`Notice from MMHotline`,
+`Raised by hand`, or any alert source), and receipt dates in the team's time
 zone, initially show 30 alerts, and load more without losing filters.
 A through date includes the whole local calendar day, including a day when
 the clocks change, so filtering matches the times the person reads.
 
-Alert details at `/alerts/{alert_id}` lead with the plain-English title (with
-the original raw title quietly underneath when they differ). When a triage
-agent summary exists, a “Triage agent summary” panel appears at the top with
-the plain-English headline, the full report text, and links to “View triage
-report” and “Triage session”. Below that come severity, receipt time, meaning,
-and the alert's effect on a named incident. A late alert names the sender's
-event time and receipt time in the team's time zone, and the delay in minutes.
-“Full alert message” folds the raw message—closed by default when a triage
-agent summary is shown, and open otherwise—and “Alert IDs and sender details”
-folds “Alert ID”, “Alert source ID”, “Sender alert ID”, and “Sender incident
-key”. These facts stay available without crowding the alert's outcome. An
-unmatched resolution says no unresolved SOS incident matched the sender
-incident key and nobody was notified. An SOS incident has its own page, which
+Alert details at `/alerts/{alert_id}` lead with the plain-English title. When a
+triage agent summary exists, a “Triage agent summary” panel appears at the top
+with the full report text (without repeating the page title as a duplicate
+heading) and links to “View triage report” and “Triage session”. Below that
+come severity, receipt time, meaning, and the alert's effect on a named
+incident. A late alert names the sender's event time and receipt time in the
+team's time zone, and the delay in minutes. “Full alert message” folds the raw
+message—closed by default when a triage agent summary is shown, and open
+otherwise—and “Alert IDs and sender details” folds “Original alert title” (when
+it differs from the display title), “Alert ID”, “Alert source ID”, “Sender
+alert ID”, and “Sender incident key”. These facts stay available without
+crowding the alert's outcome. An unmatched resolution says no unresolved SOS
+incident matched the sender incident key and nobody was notified. An SOS
+incident has its own page, which
 [the incident page](incidents.md#the-incident-page) describes. Ordinary alert
 details do not show fictitious open/claimed states.
 

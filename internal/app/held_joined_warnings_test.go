@@ -107,7 +107,7 @@ func TestJoinedWarnsOfAnOutageTheAgentFixesAreNeverSent(t *testing.T) {
 	admitSignedAlert(t, r.a, r.source, "resolved-sos", "The server db02 answers again", "db02")
 	// The end message goes at once, not after the one-a-minute grouping.
 	r.at(t, r.a.Now().Sub(r.start)+time.Second)
-	if !r.pushoverTitled("[Resolved SOS] Your site works again: The server db02 stopped answering") {
+	if !r.pushoverTitled("[Resolved SOS] Server replaced: The server db02 stopped answering") {
 		t.Error("the end message waited for the grouping")
 	}
 	r.at(t, 6*time.Minute)
@@ -120,7 +120,7 @@ func TestJoinedWarnsOfAnOutageTheAgentFixesAreNeverSent(t *testing.T) {
 	r.at(t, 30*time.Minute)
 	// Nobody hears that warnings they never heard ended.
 	for _, m := range r.fake.PushoverMessages() {
-		if strings.HasPrefix(m.Title, "[Resolved warning]") {
+		if strings.HasPrefix(m.Title, "[Resolved]") {
 			t.Errorf("a resolved message of a warning never sent reached people: %q", m.Title)
 		}
 	}
@@ -131,7 +131,7 @@ func TestJoinedWarnsOfAnOutageTheAgentFixesAreNeverSent(t *testing.T) {
 	}
 	// The one warning anybody heard is the replacement's own.
 	for _, m := range r.fake.PushoverMessages() {
-		if strings.HasPrefix(m.Title, "[Warning]") && m.Title != "[Warning] Your site is down: The server db02 stopped answering" {
+		if strings.HasPrefix(m.Title, "[Warning]") && m.Title != "[Warning] Server replacement started: The server db02 stopped answering" {
 			t.Errorf("an unexpected warning reached people: %q", m.Title)
 		}
 	}

@@ -217,9 +217,11 @@ settings file's `triage_agent.sos_waits_for_a_server_replacement_minutes`,
 and you get one warning such as:
 
 ```text
-[Warning] Your site is down: The server db02 stopped answering
+[Warning] Server replacement started: The server db02 stopped answering
 The triage agent is replacing the server. You will be woken only if the replacement fails or is not done by 03:22 UTC. Follow the steps on the incident's page.
 ```
+
+(When the SOS is about a public website outage, the warning says `Your site is down: ...` and its resolution says `Your site works again: ...`, with the deadline shown in the team's time zone.)
 
 To wake someone at once, open **More** and choose **Wake this person now**,
 as in [Wake another person now](#wake-another-person-now). The page says

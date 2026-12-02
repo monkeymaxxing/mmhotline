@@ -20,8 +20,8 @@ severities as **Info**, **Warning**, and **SOS**.
 | `info` | Info | No | No | Contact methods subscribed to Info |
 | `warn` | Warning | No | No | Contact methods subscribed to Warning |
 | `sos` | SOS | Yes | Yes, the person on call, then further steps | Waking contact methods of the person being woken; other contact methods subscribed to SOS at once |
-| `resolved-info` | Resolved info | No | No | Contact methods subscribed to Info |
-| `resolved-warn` | Resolved warning | No | No | Contact methods subscribed to Warning |
+| `resolved-info` | Cleared | No | No | Contact methods subscribed to Info |
+| `resolved-warn` | Resolved | No | No | Contact methods subscribed to Warning |
 | `resolved-sos` | Resolved SOS | Resolves one | No | Contact methods that were sent something about the incident |
 
 Each person chooses, on each contact method, which of SOS, Warning, and
@@ -35,9 +35,10 @@ and [Mute the team](../how-to/mute-the-team.md) say.
 
 Useful information that needs nobody now, such as "Monitoring connected".
 
-- Goes to every contact method on the team that is subscribed to Info. A
-  new contact method of a person is not subscribed to Info until the
-  person ticks it. The alert stays listed on **Alerts** in the menu.
+- Goes to every contact method on the team that is subscribed to Info. New
+  human contact methods (both personal and shared team chats) leave Info off by
+  default so Info stays quietly in **Alerts & Activity** (`/alerts?view=activity`)
+  and **Recent activity** on the dashboard until someone opts in.
 - Never starts or joins a triage session.
 
 ### warn

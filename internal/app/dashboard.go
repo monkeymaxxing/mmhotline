@@ -152,6 +152,7 @@ type dashboardView struct {
 	// LastSOS is the SOS resolved last, read only while nothing needs a
 	// person and nothing is handled; nil for a team without one.
 	LastSOS          *lastSOSView
+	RecentActivity   []recentActivityItem
 	OnCall           onCallView
 	TriageAgent      *TriageAgentAtWork
 	DownAlarm        *DownAlarmView
@@ -159,6 +160,11 @@ type dashboardView struct {
 	SettingsFailures []SettingsFilePartOutcome
 	settingsFileNoticeView
 	administrator bool
+}
+
+type recentActivityItem struct {
+	ID, Severity, Title, Snippet string
+	ReceivedAt                   time.Time
 }
 
 // NeedsAPerson counts what waits for a person.
@@ -317,10 +323,49 @@ func (a *App) readDashboard(ctx context.Context, p Principal) (dashboardView, er
 		if view.HeldWarns, err = readHeldWarns(ctx, tx, `h.ended_at=0`); err != nil {
 			return err
 		}
+		if view.RecentActivity, err = readRecentActivity(ctx, tx); err != nil {
+			return err
+		}
 		view.OnCall, err = readOnCall(ctx, tx, m.ID, now)
 		return err
 	})
 	return view, err
+}
+
+func readRecentActivity(ctx context.Context, tx *sql.Tx) ([]recentActivityItem, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT `+alertColumns+` FROM alerts WHERE severity IN ('info','resolved-info') ORDER BY sequence DESC LIMIT 5`)
+	if err != nil {
+		return nil, err
+	}
+	var alerts []Alert
+	for rows.Next() {
+		e, err := scanAlert(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		alerts = append(alerts, e)
+	}
+	if err = errors.Join(rows.Err(), rows.Close()); err != nil || len(alerts) == 0 {
+		return nil, err
+	}
+	summaries, err := triageSummariesForAlertsTx(ctx, tx, alerts)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]recentActivityItem, 0, len(alerts))
+	for _, e := range alerts {
+		summary := summaries[e.ID]
+		title := displayAlertTitle(e, summary)
+		items = append(items, recentActivityItem{
+			ID:         e.ID,
+			Severity:   e.Severity,
+			Title:      title,
+			Snippet:    alertSnippet(e, summary, title),
+			ReceivedAt: e.ReceivedAt,
+		})
+	}
+	return items, nil
 }
 
 // stepPeople names the members whose IDs are ids, for a sentence.
@@ -438,13 +483,18 @@ func readOnCall(ctx context.Context, tx *sql.Tx, viewerID string, now time.Time)
 }
 
 // alertView adds the plain-English display title, triage agent summary,
-// incident name, and alert effect for the history and detail pages. Stored
-// alerts and the incident remain the source of truth.
+// 1-line snippet, source name, incident name, and alert effect for the history
+// and detail pages. Stored alerts and the incident remain the source of truth.
 type alertView struct {
 	Alert
 	DisplayTitle           string
+	Snippet                string
+	SourceLabel            string
 	IncidentTitle, Outcome string
 	TriageSummary          *triageSummary
+	// HandledQuietly is true when a held warning was covered by the triage
+	// agent or resolved before reaching phones.
+	HandledQuietly bool
 	// HeldWarn is what the triage agent's wait did to a warn, nil when the
 	// warn was not held.
 	HeldWarn *HeldWarn
@@ -453,12 +503,65 @@ type alertView struct {
 // ReceivedLater says how late the alert arrived, when that matters.
 func (v alertView) ReceivedLater() string { return receivedLater(v.HappenedAt, v.ReceivedAt) }
 
-func (a *App) viewAlert(ctx context.Context, p Principal, e Alert, summary *triageSummary) (alertView, error) {
+// alertSnippet picks one clean plain-text line summarizing an alert for list
+// views, skipping lines identical to displayTitle and stripping routine
+// MMWatchdog "Sent by ..." boilerplate.
+func alertSnippet(e Alert, summary *triageSummary, displayTitle string) string {
+	raw := stripMMWatchdogSentBy(e.Message)
+	if summary != nil && strings.TrimSpace(summary.Message) != "" {
+		raw = summary.Message
+	}
+	wantSkip := strings.ToLower(strings.TrimSpace(displayTitle))
+	for _, line := range strings.Split(raw, "\n") {
+		plain := strings.TrimSpace(plainTitleText(line))
+		if plain == "" {
+			continue
+		}
+		if strings.ToLower(plain) == wantSkip {
+			continue
+		}
+		return cutAtWord(plain, 140)
+	}
+	return ""
+}
+
+// triageReportBodyWithoutDuplicateTitle strips a leading heading line from a
+// triage report message when it duplicates the heading already shown above it.
+func triageReportBodyWithoutDuplicateTitle(title, message string) string {
+	trimmed := strings.TrimSpace(message)
+	if trimmed == "" || title == "" {
+		return trimmed
+	}
+	first, rest, hasRest := strings.Cut(trimmed, "\n")
+	if strings.EqualFold(strings.TrimSpace(plainTitleText(first)), strings.TrimSpace(title)) {
+		if !hasRest {
+			return ""
+		}
+		return strings.TrimSpace(rest)
+	}
+	return trimmed
+}
+
+func (a *App) viewAlert(ctx context.Context, p Principal, e Alert, summary *triageSummary, sourceNames map[string]string, handledQuietly bool) (alertView, error) {
+	title := displayAlertTitle(e, summary)
+	sourceLabel := sourceNames[e.SourceID]
+	if sourceLabel == "" {
+		switch e.SourceID {
+		case systemAlertSourceID:
+			sourceLabel = "Notice from MMHotline"
+		case manualAlertSourceID:
+			sourceLabel = "Raised by hand"
+		case testAlertSourceID:
+			sourceLabel = "Test SOS"
+		}
+	}
 	v := alertView{
-		Alert:         e,
-		DisplayTitle:  displayAlertTitle(e, summary),
-		Outcome:       "No SOS incident",
-		TriageSummary: summary,
+		Alert:          e,
+		DisplayTitle:   title,
+		Snippet:        alertSnippet(e, summary, title),
+		SourceLabel:    sourceLabel,
+		TriageSummary:  summary,
+		HandledQuietly: handledQuietly,
 	}
 	if e.IncidentID == "" {
 		if e.Severity == "resolved-sos" {
@@ -483,16 +586,71 @@ func (a *App) viewAlert(ctx context.Context, p Principal, e Alert, summary *tria
 	return v, nil
 }
 
-// alertsPageData is the alert history: the filter as typed, the alerts, and
-// the link to older alerts ("" on the last page).
+type alertSourceOption struct{ ID, Name string }
+
+// alertsPageData is the Alerts & Activity page: active tab, filters, source
+// list, alerts, and the link to older alerts ("" on the last page).
 type alertsPageData struct {
-	Query, Severity, From, Until, Next string
-	Alerts                             []alertView
+	View, Query, Severity, SourceID, From, Until, Next string
+	Sources                                            []alertSourceOption
+	Alerts                                             []alertView
 }
 
 // HasFilters reports whether any alert-history filter is active.
 func (d alertsPageData) HasFilters() bool {
-	return d.Query != "" || d.Severity != "" || d.From != "" || d.Until != ""
+	return d.Query != "" || d.Severity != "" || d.SourceID != "" || d.From != "" || d.Until != ""
+}
+
+func (a *App) alertSourceOptionsAndHandledQuietly(ctx context.Context, p Principal, alerts []Alert) ([]alertSourceOption, map[string]string, map[string]bool, error) {
+	var options []alertSourceOption
+	names := map[string]string{
+		systemAlertSourceID: "Notice from MMHotline",
+		manualAlertSourceID: "Raised by hand",
+		testAlertSourceID:   "Test SOS",
+	}
+	quiet := map[string]bool{}
+	err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
+		if _, err := RequireMember(ctx, tx, p, false); err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT id,name FROM sources ORDER BY name,id`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var opt alertSourceOption
+			if err = rows.Scan(&opt.ID, &opt.Name); err != nil {
+				rows.Close()
+				return err
+			}
+			options = append(options, opt)
+			names[opt.ID] = opt.Name
+		}
+		if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		if len(alerts) == 0 {
+			return nil
+		}
+		ids := make([]any, 0, len(alerts))
+		for _, e := range alerts {
+			ids = append(ids, e.ID)
+		}
+		qRows, err := tx.QueryContext(ctx, `SELECT a.id FROM alerts a JOIN held_warn_alerts h ON h.alert_id=a.id WHERE `+warnKeptQuietFromWarnSubscribers+` AND a.id IN (`+sqlPlaceholders(len(ids))+`)`, ids...)
+		if err != nil {
+			return err
+		}
+		for qRows.Next() {
+			var id string
+			if err = qRows.Scan(&id); err != nil {
+				qRows.Close()
+				return err
+			}
+			quiet[id] = true
+		}
+		return errors.Join(qRows.Err(), qRows.Close())
+	})
+	return options, names, quiet, err
 }
 
 func (a *App) alertsPage(w http.ResponseWriter, r *http.Request) {
@@ -506,7 +664,20 @@ func (a *App) alertsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	filter := AlertFilter{Query: q.Get("q"), Severity: q.Get("severity"), Limit: 30}
+	viewTab := q.Get("view")
+	if viewTab != "" && viewTab != "actionable" && viewTab != "activity" && viewTab != "all" {
+		HTTPError(w, fmt.Errorf("%w: invalid view", ErrInvalid))
+		return
+	}
+	filter := AlertFilter{Query: q.Get("q"), Severity: q.Get("severity"), SourceID: q.Get("source"), Limit: 30}
+	if filter.Severity == "" {
+		switch viewTab {
+		case "actionable":
+			filter.Severities = []string{"sos", "warn", "resolved-sos", "resolved-warn"}
+		case "activity":
+			filter.Severities = []string{"info", "resolved-info"}
+		}
+	}
 	if q.Get("before") != "" {
 		v, e := strconv.ParseInt(q.Get("before"), 10, 64)
 		if e != nil || v < 1 {
@@ -538,9 +709,40 @@ func (a *App) alertsPage(w http.ResponseWriter, r *http.Request) {
 		HTTPError(w, err)
 		return
 	}
-	data := alertsPageData{Query: filter.Query, Severity: filter.Severity, From: q.Get("from"), Until: q.Get("until")}
+	sources, sourceNames, handledQuietly, err := a.alertSourceOptionsAndHandledQuietly(r.Context(), p, alerts)
+	if err != nil {
+		HTTPError(w, err)
+		return
+	}
+	// Fold duplicate triage-report rows when the alert they cover is already
+	// displayed on this page with that report's summary, unless the report
+	// escalates to SOS or attaches to a different incident.
+	alertByID := make(map[string]Alert, len(alerts))
 	for _, e := range alerts {
-		v, err := a.viewAlert(r.Context(), p, e, summaries[e.ID])
+		alertByID[e.ID] = e
+	}
+	foldedReports := map[string]bool{}
+	for _, e := range alerts {
+		if s := summaries[e.ID]; s != nil && s.ReportAlertID != "" && s.ReportAlertID != e.ID {
+			rep, ok := alertByID[s.ReportAlertID]
+			if !ok {
+				continue
+			}
+			if rep.Severity == "sos" || rep.Severity == "resolved-sos" {
+				continue
+			}
+			if rep.IncidentID != "" && rep.IncidentID != e.IncidentID {
+				continue
+			}
+			foldedReports[s.ReportAlertID] = true
+		}
+	}
+	data := alertsPageData{View: viewTab, Query: filter.Query, Severity: filter.Severity, SourceID: filter.SourceID, From: q.Get("from"), Until: q.Get("until"), Sources: sources}
+	for _, e := range alerts {
+		if foldedReports[e.ID] {
+			continue
+		}
+		v, err := a.viewAlert(r.Context(), p, e, summaries[e.ID], sourceNames, handledQuietly[e.ID])
 		if err != nil {
 			HTTPError(w, err)
 			return
@@ -555,7 +757,7 @@ func (a *App) alertsPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	renderPage(w, 200, "Alert history", frame, nil, alertsBody(frame, data))
+	renderPage(w, 200, "Alerts & Activity", frame, nil, alertsBody(frame, data))
 }
 
 func (a *App) alertPage(w http.ResponseWriter, r *http.Request) {
@@ -573,7 +775,12 @@ func (a *App) alertPage(w http.ResponseWriter, r *http.Request) {
 		HTTPError(w, err)
 		return
 	}
-	view, err := a.viewAlert(r.Context(), p, e, summary)
+	_, sourceNames, handledQuietly, err := a.alertSourceOptionsAndHandledQuietly(r.Context(), p, []Alert{e})
+	if err != nil {
+		HTTPError(w, err)
+		return
+	}
+	view, err := a.viewAlert(r.Context(), p, e, summary, sourceNames, handledQuietly[e.ID])
 	if err != nil {
 		HTTPError(w, err)
 		return
@@ -586,7 +793,7 @@ func (a *App) alertPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	renderPage(w, 200, view.DisplayTitle, frame, alertHeading(view.DisplayTitle, view.Title), alertBody(frame, view))
+	renderPage(w, 200, view.DisplayTitle, frame, alertHeading(view.DisplayTitle), alertBody(frame, view))
 }
 
 // Refresh only live status sections, [data-live][id], retaining active forms

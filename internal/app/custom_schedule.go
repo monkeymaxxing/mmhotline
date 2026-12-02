@@ -701,7 +701,7 @@ func (a *App) commitCustomScheduleRun(ctx context.Context, started ScheduleConfi
 			}
 			if failingSince != 0 {
 				bestEffort(ctx, tx, "custom_schedule_works_again", func() error {
-					return RecordAdministratorNotice(ctx, tx, "warn", "The custom schedule code works again: MMHotline knows who is on call", "MMHotline worked out who is on call for the next 14 days again.", now)
+					return RecordAdministratorNotice(ctx, tx, "info", "The custom schedule code works again: MMHotline knows who is on call", "MMHotline worked out who is on call for the next 14 days again.", now)
 				})
 			}
 			return nil
@@ -711,7 +711,7 @@ func (a *App) commitCustomScheduleRun(ctx context.Context, started ScheduleConfi
 		}
 		until := "no time"
 		if shiftsUntil > now.Unix() {
-			until = time.Unix(shiftsUntil, 0).UTC().Format("2006-01-02 15:04 UTC")
+			until = teamClockTime(ctx, tx, time.Unix(shiftsUntil, 0), now)
 		}
 		message := fmt.Sprintf("MMHotline could not work out who is on call from your custom schedule code: %s The stored shifts stay in force; MMHotline knows who is on call until %s. After that, SOS incidents contact the backup first, then everyone available.", failure, until)
 		if failingSince == 0 {

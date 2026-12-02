@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 	"unicode/utf8"
 
 	"mmhotline/internal/fakesendingservices"
@@ -85,11 +84,10 @@ func TestTriageReportNotificationsKeepEvidenceOnPages(t *testing.T) {
 			want := reportNotificationSummary
 			if severity == "sos" {
 				want += "\n\nAcknowledge this to tell MMHotline you are handling it. MMHotline then stops contacting other people."
-			} else {
-				want += "\nAt: " + alert.ReceivedAt.UTC().Format(time.RFC3339)
 			}
-			if last.Title != "["+severityLabel(severity)+"] "+alert.Title || last.Message != want || strings.Contains(last.Message, "Evidence") {
-				t.Fatalf("sent: %+v; want message %q", last, want)
+			wantTitle := "[" + severityLabel(severity) + "] Test of the alerts on web01: nothing is wrong"
+			if last.Title != wantTitle || last.Message != want || strings.Contains(last.Message, "Evidence") {
+				t.Fatalf("sent: %+v; want title %q message %q", last, wantTitle, want)
 			}
 			t.Logf("Pushover title: %s\nPushover message: %s", last.Title, last.Message)
 			if severity == "sos" {
@@ -97,8 +95,8 @@ func TestTriageReportNotificationsKeepEvidenceOnPages(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				// A resolving alert can be from another actor; the message is still
-				// the report that opened the incident.
+				// A resolving alert carries its own resolution summary and
+				// outage duration rather than re-sending the opening failure.
 				err = r.a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
 					resolvingAlert, err := admitAlert(ctx, tx, "system", "system", "local:"+NewID(), "", GenericAlert{Severity: "info", Title: "Recovered", Message: "Recovery detail"}, nil, r.a.Now())
 					if err != nil {
@@ -114,7 +112,7 @@ func TestTriageReportNotificationsKeepEvidenceOnPages(t *testing.T) {
 				if err := r.a.Store.db.QueryRow(`SELECT alert_message FROM deliveries WHERE incident_id=? AND severity='resolved-sos'`, incident.ID).Scan(&message); err != nil {
 					t.Fatal(err)
 				}
-				if message != reportNotificationSummary {
+				if !strings.Contains(message, "Resolved after") || !strings.Contains(message, "Recovery detail") {
 					t.Fatalf("resolved: %q", message)
 				}
 			}
@@ -179,7 +177,7 @@ func TestTriageReportSummaryReachesEveryContactMethodType(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := reportNotificationSummary
-		if title == "The AI triage agent reports: Report" {
+		if title == "Report" {
 			want = "Open MMHotline for the whole report."
 		}
 		if raw != want || !strings.Contains(rendered, want) || strings.Contains(rendered, "Evidence") {

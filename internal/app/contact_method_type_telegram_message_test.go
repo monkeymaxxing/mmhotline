@@ -235,8 +235,8 @@ func TestTelegramConnectsAMemberChatAndATeamGroup(t *testing.T) {
 	}
 
 	group := r.connect(t, r.s.Principal, "team_group", barbara, opsGroup())
-	// A person's own chat leaves Info off; a team group gets every severity.
-	if group.MemberID != "" || group.SentTo != "Telegram group “Ops alerts”" || strings.Join(group.Subscriptions, ",") != "info,sos,warn" {
+	// Both personal chats and team groups leave Info off by default.
+	if group.MemberID != "" || group.SentTo != "Telegram group “Ops alerts”" || strings.Join(group.Subscriptions, ",") != "sos,warn" {
 		t.Fatalf("group: %+v", group)
 	}
 	if got := r.lastMessageTo(t, opsGroup().ID).Text; got != telegramGroupConnectedText {
@@ -615,7 +615,7 @@ func TestTelegramSendTestAndSendFailures(t *testing.T) {
 	}
 	r.dispatch(t)
 	test := r.lastMessageTo(t, barbara.ID)
-	if !strings.Contains(test.Text, "This is a test of this contact method, not an incident.") || test.ReplyMarkup != nil {
+	if !strings.Contains(test.Text, "This is a test message from MMHotline") || test.ReplyMarkup != nil {
 		t.Fatalf("test message: %+v", test)
 	}
 	deliveries, _ := r.a.Deliveries(ctx, r.s.Principal, 1)

@@ -58,22 +58,22 @@ others:
 
 | Contact method | Default subscriptions |
 | --- | --- |
-| A person's own, such as Pushover, email, or a private Telegram chat or Slack direct message | SOS and Warning |
-| Shared with the team, such as a team chat or a team mailbox, and every outgoing webhook | SOS, Warning, and Info |
+| Any human contact method (personal or shared with the team): Pushover, email, Slack, or Telegram | SOS and Warning |
+| Outgoing webhook | SOS, Warning, and Info |
 | Automated voice call | SOS only |
 
-Reason: Info alerts are routine news. A person's own phone and inbox stay
-quiet for them until the person turns Info on, while a team chat is where
-routine news belongs, and a program that reads an outgoing webhook is
-disturbed by nothing. The Contact methods page's new forms, `contact-methods
-add` without `--alert-severities`, and the Slack and Telegram connections
-take the default from one place: the contact method type's facts and
-whether the team owns the contact method. A new form on the page is a
-person's own until an administrator ticks "Shared with the team", so
-an administrator adding a shared contact method there ticks Info too. A
-choice, even of no alerts, is kept, and an upgrade keeps every existing
-contact method's subscriptions. MMHotline records every Info alert in the
-alert history and on the dashboard, whoever it reaches.
+Reason: Info alerts are routine news. Keeping Info off by default for both
+personal contact methods and shared team chats prevents chat noise while
+keeping every Info alert saved in one obvious place: MMHotline's Alerts &
+Activity log (`/alerts?view=activity`). A program reading an outgoing webhook
+is disturbed by nothing, so webhooks keep Info on by default. The Contact
+methods page's new forms, `contact-methods add` without `--alert-severities`,
+and the Slack and Telegram connections take the default from one place: the
+contact method type's facts. Anyone who wants Info alerts delivered to a chat
+or inbox can tick Info on that contact method's card. A choice, even of no
+alerts, is kept, and an upgrade keeps every existing contact method's
+subscriptions. MMHotline records every Info alert in Alerts & Activity and in
+Recent activity on the dashboard, whoever it reaches.
 
 A warn from an alert source that starts or joins a triage session may wait
 before its notifications are queued: with the settings file's
@@ -378,9 +378,11 @@ text. If nobody was woken, the message is the start warn's partner
 ([the end of a replacement](triage-agent.md#an-sos-waits-for-a-server-replacement)):
 
 ```text
-[Resolved SOS] Your site works again: The server db02 stopped answering
+[Resolved SOS] Server replaced: The server db02 stopped answering
 The triage agent's server replacement fixed it; nobody needed to be woken.
 ```
+
+For public-site SOS titles, the warning and resolved partner use `"Your site is down: ..."` and `"Your site works again: ..."`; for internal server titles, they use `"Server replacement started: ..."` and `"Server replaced: ..."`.
 
 Pushover gets it only when it got the SOS, an escalation, or the start warn
 (routing rule 7). The Pushover contact method type chooses every priority in
@@ -411,8 +413,9 @@ keeps exactly the incident IDs that message counted. When an unacknowledged
 message expires, the next eligible minute repeat sends a fresh emergency.
 
 For one alert, the title field names the alert and the message starts with
-the alert's message, without repeating the title. Warning and Info keep the
-notes and "At:" lines. An SOS keeps the acknowledgement instruction.
+the alert's message, without repeating the title or adding a redundant UTC
+"At:" footer (Pushover shows the delivery timestamp itself). Warning and Info
+keep MMHotline's notes. An SOS keeps the acknowledgement instruction.
 If nothing remains in the message, MMHotline sends "Open MMHotline for details."
 
 MMHotline calls `POST /1/messages.json`. Titles keep at most 250 Unicode
@@ -547,7 +550,7 @@ Bypass. A call from a number missing from the card would be silenced on a
 sleeping phone.
 MMHotline remembers which version of the card each member
 downloaded. When the card's numbers change, every member with an automated voice call
-contact method is told once (an Info notice, “Download the MMHotline contact
+contact method is told once (a Warning notice, “Download the MMHotline contact
 card again”), and the contact methods page shows a notice until each member downloads the
 contact card again. After a member adds an automated voice call contact method, the Contact
 methods page guides the member until the first contact card download.
@@ -755,8 +758,8 @@ links. Setup changes take effect without restarting `serve`.
 - **Connected conversations** are personal direct messages or channels shared
   with the team. New methods get the
   [default subscriptions](#contact-methods-and-subscriptions): SOS and
-  Warning for a direct message, and Info too for a channel shared with the
-  team. They send even during personal unavailability or team mute, like
+  Warning (with Info off by default, staying quietly in Alerts & Activity until
+  opted in). They send even during personal unavailability or team mute, like
   Telegram. The member changes
   subscriptions on the card. The destination description names the Slack
   conversation ID and workspace; no extra profile-reading scope is needed
@@ -855,7 +858,8 @@ keeps the connections.
 - **Pressing Start** adds the chat as a contact method: the member's own, or,
   for a group, one shared with the team. The new contact method gets the
   [default subscriptions](#contact-methods-and-subscriptions): SOS and
-  Warning for a person's own chat, and Info too for a group. Like email, the contact method sends when the
+  Warning (with Info off by default, staying quietly in Alerts & Activity until
+  opted in). Like email, the contact method sends when the
   person is unavailable or the team is muted. The owner changes the subscriptions
   and the unavailable-or-muted setting on the contact method's card.
 

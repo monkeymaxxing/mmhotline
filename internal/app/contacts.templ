@@ -38,6 +38,9 @@ templ contactMethodSubscriptionFields(method contactMethodView) {
 				<label class="field"><span><input type="checkbox" name="severity" value="sos" if method.SOS { checked }/> SOS</span></label>
 			}
 		</div>
+		if !method.Facts.SOSOnly && !method.Facts.ForMachines {
+			<p class="faint small">Leave Info off to stay quiet — Info alerts are still saved in <a href="/alerts?view=activity">Alerts &amp; Activity</a>.</p>
+		}
 	</div>
 	if method.Facts.WakesPeople {
 		@contactMethodSendWhileUnavailableOption(method)
@@ -100,7 +103,11 @@ templ contactMethodPushoverDeviceField(method contactMethodView) {
 templ contactMethodEmergencyTest(frame pageFrame, method contactMethodView) {
 	if method.ContactMethodType == "pushover_notification" && !method.Shared {
 		if method.EmergencyTestAcknowledgedAt.IsZero() {
-			<p class="small contact-problem">{ emergencyTestNotAcknowledgedBefore }<code>{ method.EmergencyTestCommand() }</code>{ emergencyTestNotAcknowledgedAfter }</p>
+			if method.ViewerIsAdmin {
+				<p class="small contact-problem">{ emergencyTestNotAcknowledgedBefore }<code>{ method.EmergencyTestCommand() }</code>{ emergencyTestNotAcknowledgedAfter }</p>
+			} else {
+				<p class="small contact-problem">This phone has not confirmed an emergency test yet. Ask an administrator to send a test SOS so you know Pushover wakes this phone.</p>
+			}
 		} else {
 			<p class="small muted">Emergency test: acknowledged at { frame.Clock(method.EmergencyTestAcknowledgedAt) }.</p>
 		}
@@ -200,8 +207,25 @@ templ contactMethodNotifications(frame pageFrame, deliveries []deliveryPageView)
 		for _, delivery := range deliveries {
 			<li>
 				<div class="row spread">
-					<strong class="small">{ delivery.PurposeLabel() }</strong><time class="faint small">{ frame.Clock(delivery.CreatedAt) }</time>
+					<div class="row">
+						if delivery.Severity != "" {
+							<span class={ alertSeverityTag(delivery.Severity) }>{ severityLabel(delivery.Severity) }</span>
+						}
+						<strong class="small">{ delivery.PurposeLabel() }</strong>
+					</div>
+					<time class="faint small">{ frame.Clock(delivery.CreatedAt) }</time>
 				</div>
+				if delivery.Title != "" {
+					<p class="small">
+						if delivery.IncidentID != "" {
+							<a href={ "/incidents/" + delivery.IncidentID }>@withBreaksAfterSeparators(humanizeAlertTitle(delivery.Title))</a>
+						} else if delivery.AlertID != "" {
+							<a href={ "/alerts/" + delivery.AlertID }>@withBreaksAfterSeparators(humanizeAlertTitle(delivery.Title))</a>
+						} else {
+							@withBreaksAfterSeparators(humanizeAlertTitle(delivery.Title))
+						}
+					</p>
+				}
 				<p class="small contact-destination">{ delivery.Recipient }</p>
 				<p class="small">
 					@deliveryLink(frame, delivery)
@@ -442,6 +466,8 @@ templ deliveryPageBody(frame pageFrame, data deliveryPageData) {
 				<p class="contact-destination">{ data.Delivery.Recipient }</p>
 				if data.Delivery.IncidentID != "" {
 					<p><a href={ "/incidents/" + data.Delivery.IncidentID }>Back to the incident</a></p>
+				} else if data.Delivery.AlertID != "" {
+					<p><a href={ "/alerts/" + data.Delivery.AlertID }>Open the alert</a></p>
 				}
 				<dl class="kv">
 					<dt>Purpose</dt>

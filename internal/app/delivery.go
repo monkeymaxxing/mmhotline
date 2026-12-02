@@ -196,19 +196,13 @@ func QueueNotification(ctx context.Context, tx *sql.Tx, n Notification) error {
 			n.Message = strings.TrimSuffix(runLimitPassedOverLine+"\n\n"+n.Message, "\n\n")
 		}
 	}
-	// A triage agent report's notifications carry its summary, not the report
-	// (triageAgentReportNotificationMessage). An incident's notifications carry
-	// the message of the alert that opened it, which for a resolved incident
-	// is not n.AlertID, the alert that resolved it.
-	messageAlertID := n.AlertID
-	if n.Severity == "resolved-sos" && n.IncidentID != "" {
-		if err := tx.QueryRowContext(ctx, `SELECT opening_alert_id FROM incidents WHERE id=?`, n.IncidentID).Scan(&messageAlertID); err != nil {
-			return err
-		}
-	}
-	if messageAlertID != "" {
+	// A triage agent report's notifications carry its summary, not the full
+	// report (triageAgentReportNotificationMessage). Resolved SOS notifications
+	// carry their own resolution summary and outage duration rather than the
+	// opening failure's text.
+	if n.AlertID != "" && n.Severity != "resolved-sos" {
 		var actor, message string
-		err := tx.QueryRowContext(ctx, `SELECT actor,message FROM alerts WHERE id=?`, messageAlertID).Scan(&actor, &message)
+		err := tx.QueryRowContext(ctx, `SELECT actor,message FROM alerts WHERE id=?`, n.AlertID).Scan(&actor, &message)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -219,6 +213,12 @@ func QueueNotification(ctx context.Context, tx *sql.Tx, n Notification) error {
 	if err = applyPlainEnglishNotification(ctx, tx, &n); err != nil {
 		return err
 	}
+	zone, err := teamTimeZone(ctx, tx)
+	if err != nil || zone == nil {
+		zone = time.UTC
+	}
+	rawMessage := n.Message
+	humanMessage := stripMMWatchdogSentBy(n.Message)
 	for _, c := range contactMethods {
 		if len(n.Recipients) > 0 && !containsMember(n.Recipients, c.MemberID) {
 			continue
@@ -294,21 +294,38 @@ func QueueNotification(ctx context.Context, tx *sql.Tx, n Notification) error {
 				reason = why
 			}
 		}
-		body := fmt.Sprintf("%s: %s\n\n%s\n\nAt: %s", severityLabel(n.Severity), n.Title, n.Message, n.At.UTC().Format(time.RFC3339))
-		if gap := happenedGap(n.HappenedAt, n.At); gap != "" {
-			body += "\n" + gap
+		alertMessage := humanMessage
+		if facts.ForMachines {
+			alertMessage = rawMessage
+		}
+		var body string
+		if c.ContactMethodType == "email" {
+			// Email already puts [Severity] Title in the Subject header, so the
+			// body starts directly with the message and ends with the team-zone time.
+			body = alertMessage
+		} else {
+			body = fmt.Sprintf("%s: %s", severityLabel(n.Severity), n.Title)
+			if alertMessage != "" {
+				body += "\n\n" + alertMessage
+			}
+		}
+		if gap := happenedGapInZone(n.HappenedAt, n.At, zone); gap != "" {
+			body = appendNotificationLine(body, gap)
 		}
 		if n.Notes != "" {
-			body += "\nNotes: " + n.Notes
+			body = appendNotificationLine(body, "Notes: "+n.Notes)
 		}
 		switch {
 		case n.Severity == "sos" && incidentStatus == "claimed":
 			// Such as a new SOS that joined a claimed incident: nobody needs to claim it.
-			body += "\nSomeone has claimed this SOS incident. Open the incident to see the new alert, or to resolve the incident."
+			body = appendNotificationLine(body, "Someone has claimed this SOS incident. Open the incident to see the new alert, or to resolve the incident.")
 		case n.Severity == "sos":
-			body += "\nAn SOS incident needs a person now. Open the incident to claim it, which assigns it to you and stops MMHotline contacting others, or to resolve it."
+			body = appendNotificationLine(body, "An SOS incident needs a person now. Open the incident to claim it, which assigns it to you and stops MMHotline contacting others, or to resolve it.")
 		}
-		d := Delivery{ID: NewID(), NotificationKey: n.Key, AlertID: n.AlertID, IncidentID: n.IncidentID, IncidentRevision: n.IncidentRevision, ContactMethodID: c.ID, ContactMethodRevision: c.Revision, MemberID: c.MemberID, ContactMethodType: c.ContactMethodType, SentTo: c.SentTo, Purpose: n.Purpose, Severity: n.Severity, Subject: "[" + severityLabel(n.Severity) + "] " + n.Title, Message: body, Title: n.Title, AlertMessage: n.Message, NotesFromMmhotline: n.Notes, IncidentStatus: incidentStatus, AlertReceivedAt: alertReceivedAt, IgnorePersonal: n.IgnorePersonal, State: "queued", CreatedAt: n.At, NextAttempt: n.At}
+		if c.ContactMethodType == "email" {
+			body = appendNotificationParagraph(body, "Time: "+formatTeamTime(n.At, n.At, zone))
+		}
+		d := Delivery{ID: NewID(), NotificationKey: n.Key, AlertID: n.AlertID, IncidentID: n.IncidentID, IncidentRevision: n.IncidentRevision, ContactMethodID: c.ID, ContactMethodRevision: c.Revision, MemberID: c.MemberID, ContactMethodType: c.ContactMethodType, SentTo: c.SentTo, Purpose: n.Purpose, Severity: n.Severity, Subject: "[" + severityLabel(n.Severity) + "] " + n.Title, Message: body, Title: n.Title, AlertMessage: alertMessage, NotesFromMmhotline: n.Notes, IncidentStatus: incidentStatus, AlertReceivedAt: alertReceivedAt, IgnorePersonal: n.IgnorePersonal, State: "queued", CreatedAt: n.At, NextAttempt: n.At}
 		if reason != "" {
 			d.State = "suppressed"
 			d.Reason = reason
@@ -323,6 +340,43 @@ func QueueNotification(ctx context.Context, tx *sql.Tx, n Notification) error {
 	}
 	return nil
 }
+
+// stripMMWatchdogSentBy removes routine "Sent by the MMWatchdog fleet hub on ..."
+// and "Sent by the standalone MMWatchdog node ..." boilerplate lines from
+// human-facing notification bodies. The stored alert retains the full text.
+func stripMMWatchdogSentBy(message string) string {
+	lines := strings.Split(strings.TrimSpace(message), "\n")
+	kept := lines[:0]
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "Sent by the MMWatchdog fleet hub on ") || strings.HasPrefix(trimmed, "Sent by the standalone MMWatchdog node ") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.TrimSpace(strings.Join(kept, "\n"))
+}
+
+func appendNotificationLine(body, line string) string {
+	if line == "" {
+		return body
+	}
+	if strings.TrimSpace(body) == "" {
+		return line
+	}
+	return strings.TrimRight(body, "\n") + "\n" + line
+}
+
+func appendNotificationParagraph(body, paragraph string) string {
+	if paragraph == "" {
+		return body
+	}
+	if strings.TrimSpace(body) == "" {
+		return paragraph
+	}
+	return strings.TrimRight(body, "\n") + "\n\n" + paragraph
+}
+
 func CancelIncidentSOSEscalation(ctx context.Context, tx *sql.Tx, id, reason string) error {
 	// A message that joined another one still waiting leaves it.
 	if _, err := tx.ExecContext(ctx, `UPDATE deliveries SET state='cancelled',reason=?,next_attempt=0 WHERE incident_id=? AND purpose='sos_escalation' AND `+waitingJoiner, reason, id); err != nil {

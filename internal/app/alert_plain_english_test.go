@@ -128,15 +128,20 @@ func TestAlertPagesLeadWithTriageSummaryAndHumanizedTitles(t *testing.T) {
 		t.Fatalf("lookup report/session: %q %q %v", reportAlertID, sessionID, err)
 	}
 
-	// 1. Covered warn on /alerts and /alerts/<id>.
+	// 1. Covered warn on /alerts and /alerts/<id>. Because the triage agent
+	// reported at warn (which notified people), it is "Explained by triage
+	// agent", not "Handled quietly by triage".
 	historyPage := r.get(t, "/alerts")
-	for _, want := range []string{triageHeadline, "Explained by triage agent", "Original alert:"} {
+	for _, want := range []string{triageHeadline, "Explained by triage agent"} {
 		if !strings.Contains(historyPage, want) {
 			t.Fatalf("/alerts missing %q:\n%s", want, historyPage)
 		}
 	}
-	if !strings.Contains(renderedText(historyPage), "Original alert: "+rawWarnTitle) {
-		t.Fatalf("/alerts missing original raw title:\n%s", renderedText(historyPage))
+	if strings.Contains(historyPage, "Handled quietly by triage") {
+		t.Fatalf("/alerts wrongly labeled a warn report as handled quietly:\n%s", historyPage)
+	}
+	if strings.Contains(historyPage, "Original alert:") {
+		t.Fatalf("/alerts list should keep raw original alert titles out of the list view:\n%s", historyPage)
 	}
 
 	warnPage := r.get(t, "/alerts/"+warn.ID)
@@ -144,11 +149,11 @@ func TestAlertPagesLeadWithTriageSummaryAndHumanizedTitles(t *testing.T) {
 		"<h1>" + triageHeadline + "</h1>",
 		`id="triage-agent-summary"`,
 		"Triage agent summary",
-		`<p class="finding">` + triageHeadline + `</p>`,
 		"The release timer exited with status 1",
 		`href="/alerts/` + reportAlertID + `">View triage report</a>`,
 		`href="/triage-sessions/` + sessionID + `">Triage session</a>`,
 		`<details class="more"><summary>Full alert message</summary>`,
+		"<dt>Original alert title</dt>",
 	} {
 		if !strings.Contains(warnPage, want) {
 			t.Fatalf("covered warn page missing %q:\n%s", want, warnPage)
@@ -157,8 +162,8 @@ func TestAlertPagesLeadWithTriageSummaryAndHumanizedTitles(t *testing.T) {
 	if strings.Contains(warnPage, `<details class="more" open><summary>Full alert message</summary>`) {
 		t.Fatalf("covered warn page left Full alert message open by default:\n%s", warnPage)
 	}
-	if !strings.Contains(renderedText(warnPage), "Original alert: "+rawWarnTitle) {
-		t.Fatalf("covered warn page missing original raw title:\n%s", renderedText(warnPage))
+	if !strings.Contains(renderedText(warnPage), "Original alert title "+rawWarnTitle) {
+		t.Fatalf("covered warn page missing original raw title in technical details:\n%s", renderedText(warnPage))
 	}
 
 	// Triage agent's own system report alert is not redundantly wrapped.
@@ -167,19 +172,19 @@ func TestAlertPagesLeadWithTriageSummaryAndHumanizedTitles(t *testing.T) {
 		t.Fatalf("triage agent's own system alert should not show a nested triage summary:\n%s", reportPage)
 	}
 
-	// 2. Resolved warning in the same incident cycle leads with "Resolved: <triage title>".
+	// 2. Resolved warning in the same incident cycle leads with the triage
+	// headline cleanly without a double "Resolved:" prefix.
 	r.at(t, 2*time.Minute)
 	resolvedWarn := admitSignedAlert(t, r.a, r.source, "resolved-warn", rawResolvedTitle, "util01-release-unit")
 	backgroundRounds(t, r.a)
 
-	resolvedHeadline := "Resolved: " + triageHeadline
 	resolvedHistory := r.get(t, "/alerts")
-	if !strings.Contains(resolvedHistory, resolvedHeadline) {
-		t.Fatalf("/alerts missing %q for resolved-warn:\n%s", resolvedHeadline, resolvedHistory)
+	if !strings.Contains(resolvedHistory, triageHeadline) {
+		t.Fatalf("/alerts missing %q for resolved-warn:\n%s", triageHeadline, resolvedHistory)
 	}
 	resolvedPage := r.get(t, "/alerts/"+resolvedWarn.ID)
 	for _, want := range []string{
-		"<h1>" + resolvedHeadline + "</h1>",
+		"<h1>" + triageHeadline + "</h1>",
 		`id="triage-agent-summary"`,
 		`<details class="more"><summary>Full alert message</summary>`,
 		`href="/alerts/` + reportAlertID + `">View triage report</a>`,
@@ -188,8 +193,8 @@ func TestAlertPagesLeadWithTriageSummaryAndHumanizedTitles(t *testing.T) {
 			t.Fatalf("resolved-warn page missing %q:\n%s", want, resolvedPage)
 		}
 	}
-	if !strings.Contains(renderedText(resolvedPage), "Original alert: "+rawResolvedTitle) {
-		t.Fatalf("resolved-warn page missing original raw title:\n%s", renderedText(resolvedPage))
+	if !strings.Contains(renderedText(resolvedPage), "Original alert title "+rawResolvedTitle) {
+		t.Fatalf("resolved-warn page missing original raw title in technical details:\n%s", renderedText(resolvedPage))
 	}
 
 	// 3. A later cycle of the same sender_incident_key without a new report does
@@ -228,12 +233,12 @@ func TestAlertPagesLeadWithTriageSummaryAndHumanizedTitles(t *testing.T) {
 	if !strings.Contains(slugPage, "<h1>"+wantSlugHuman+"</h1>") || !strings.Contains(slugPage, `<details class="more" open><summary>Full alert message</summary>`) {
 		t.Fatalf("uncovered slug page:\n%s", slugPage)
 	}
-	if !strings.Contains(renderedText(slugPage), "Original alert: "+uncoveredSlugRaw) {
-		t.Fatalf("uncovered slug page missing Original alert line:\n%s", renderedText(slugPage))
+	if !strings.Contains(renderedText(slugPage), "Original alert title "+uncoveredSlugRaw) {
+		t.Fatalf("uncovered slug page missing Original alert title in details:\n%s", renderedText(slugPage))
 	}
 
 	ordinaryPage := r.get(t, "/alerts/"+ordinary.ID)
-	if !strings.Contains(ordinaryPage, "<h1>Backup 10 finished</h1>") || strings.Contains(ordinaryPage, "Original alert:") || !strings.Contains(ordinaryPage, `<details class="more" open><summary>Full alert message</summary>`) {
+	if !strings.Contains(ordinaryPage, "<h1>Backup 10 finished</h1>") || strings.Contains(ordinaryPage, "Original alert title") || !strings.Contains(ordinaryPage, `<details class="more" open><summary>Full alert message</summary>`) {
 		t.Fatalf("ordinary alert page should remain unchanged:\n%s", ordinaryPage)
 	}
 }
@@ -259,7 +264,7 @@ func TestResolvedWarnNotificationBehaviorForWarnVsInfoTakeover(t *testing.T) {
 		r.advance(2 * time.Minute)
 		backgroundRounds(t, r.a)
 
-		wantTitle := "[Resolved warning] Resolved: " + headline
+		wantTitle := "[Resolved] " + headline
 		var matched []fakesendingservices.PushoverMessage
 		for _, m := range r.fake.PushoverMessages() {
 			if m.Title == wantTitle {
@@ -270,8 +275,8 @@ func TestResolvedWarnNotificationBehaviorForWarnVsInfoTakeover(t *testing.T) {
 			t.Fatalf("got %d resolved-warn Pushover messages titled %q (want 2); all messages: %+v", len(matched), wantTitle, r.fake.PushoverMessages())
 		}
 		for _, m := range matched {
-			if !strings.Contains(m.Message, "Original alert: "+rawResolved) {
-				t.Fatalf("resolved-warn notification body missing original raw alert title: %q", m.Message)
+			if strings.Contains(m.Message, "Original alert:") {
+				t.Fatalf("resolved-warn notification body should not append Original alert clutter: %q", m.Message)
 			}
 		}
 	})
@@ -329,8 +334,8 @@ func TestResolvedWarnNotificationBehaviorForWarnVsInfoTakeover(t *testing.T) {
 			t.Fatalf("got %d Pushover messages titled %q (want 2); all: %+v", len(matched), wantTitle, r.fake.PushoverMessages())
 		}
 		for _, m := range matched {
-			if !strings.Contains(m.Message, "Original alert: "+rawWarn) {
-				t.Fatalf("notification body missing original raw title: %q", m.Message)
+			if strings.Contains(m.Message, "Original alert:") {
+				t.Fatalf("notification body should not append Original alert clutter: %q", m.Message)
 			}
 		}
 		stored, err := r.a.GetAlert(context.Background(), r.s.Principal, warn.ID)
@@ -393,19 +398,22 @@ func TestResolvedSOSNotificationUsesIncidentTriageReportTitle(t *testing.T) {
 	r.advance(2 * time.Minute)
 	backgroundRounds(t, r.a)
 
-	// Resolved SOS page leads with "Resolved: <reportHead>".
+	// Resolved SOS page leads cleanly with the triage report headline (badge says Resolved SOS).
 	resolvedPage := r.get(t, "/alerts/"+resolved.ID)
-	if !strings.Contains(resolvedPage, "<h1>Resolved: "+reportHead+"</h1>") {
+	if !strings.Contains(resolvedPage, "<h1>"+reportHead+"</h1>") {
 		t.Fatalf("resolved-sos page missing plain-English heading:\n%s", resolvedPage)
 	}
 
-	wantTitle := "[Resolved SOS] Resolved: " + reportHead
+	wantTitle := "[Resolved SOS] " + reportHead
 	found := false
 	for _, m := range r.fake.PushoverMessages() {
 		if m.Title == wantTitle {
 			found = true
-			if !strings.Contains(m.Message, "Original alert: "+rawSOS) {
-				t.Fatalf("resolved-sos notification missing original alert title: %q", m.Message)
+			if strings.Contains(m.Message, "Original alert:") {
+				t.Fatalf("resolved-sos notification should not append Original alert clutter: %q", m.Message)
+			}
+			if !strings.Contains(m.Message, "Resolved after") {
+				t.Fatalf("resolved-sos notification missing outage duration summary: %q", m.Message)
 			}
 		}
 	}
@@ -472,7 +480,7 @@ func TestUIPolishAcrossPages(t *testing.T) {
 		t.Fatalf("red SOS bar was not humanized: %q", barText)
 	}
 	incPage := admin.get("/incidents/"+sos.IncidentID, 200)
-	if !strings.Contains(incPage, "<h1>app001: Failed units failed</h1>") || !strings.Contains(incPage, "Original alert: app001: systemd/<wbr>failed_<wbr>units failed") {
+	if !strings.Contains(incPage, "<h1>app001: Failed units failed</h1>") || !strings.Contains(incPage, "<dt>Original alert title</dt><dd><code>app001: systemd/<wbr>failed_<wbr>units failed</code></dd>") {
 		t.Fatalf("incident page heading/original alert unexpected:\n%s", incPage)
 	}
 }

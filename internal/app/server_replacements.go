@@ -147,7 +147,11 @@ func startServerReplacement(ctx context.Context, tx *sql.Tx, request TriageAgent
 	if newest.Deadline.After(wake) {
 		wake = newest.Deadline
 	}
-	title, message := serverReplacementStartWarning(newest.Title, wake)
+	zone, err := teamTimeZone(ctx, tx)
+	if err != nil || zone == nil {
+		zone = time.UTC
+	}
+	title, message := serverReplacementStartWarning(newest.Title, wake, now, zone)
 	_, err = admitAlert(ctx, tx, "system", "system", serverReplacementStartWarnPrefix+NewID(), newest.ID, GenericAlert{Severity: "warn", Title: title, Message: message}, nil, now)
 	return err
 }
@@ -168,31 +172,123 @@ func startWarnOfAServerReplacement(ctx context.Context, tx *sql.Tx, alertID stri
 	return strings.HasPrefix(replayKey, serverReplacementStartWarnPrefix), err
 }
 
+// isPublicSiteSOSTitle reports whether an SOS title describes a public website
+// outage rather than an internal server check.
+func isPublicSiteSOSTitle(title string) bool {
+	lower := strings.ToLower(title)
+	for _, word := range []string{"public_sites", "public site", "at its public host name", "at its public address", "answers at its public", "homepage"} {
+		if strings.Contains(lower, word) {
+			return true
+		}
+	}
+	return false
+}
+
 // serverReplacementStartWarning is the one warn alert of a replacement:
 // what failed, that the agent replaces the server, and when MMHotline wakes
-// the person at the latest. It names that time, not the setting, because the
-// SOS's own wait for the agent can end later than the replacement's limit.
-func serverReplacementStartWarning(sosTitle string, wake time.Time) (title, message string) {
-	return truncateRunes("Your site is down: "+sosTitle, 256),
-		fmt.Sprintf("The triage agent is replacing the server. You will be woken only if the replacement fails or is not done by %s UTC. Follow the steps on the incident's page.", wake.UTC().Format("15:04"))
+// the person at the latest, formatted in the team's time zone.
+func serverReplacementStartWarning(sosTitle string, wake, now time.Time, zone *time.Location) (title, message string) {
+	clean := humanizeAlertTitle(sosTitle)
+	prefix := "Server replacement started: "
+	if isPublicSiteSOSTitle(sosTitle) {
+		prefix = "Your site is down: "
+	}
+	return truncateRunes(prefix+clean, 256),
+		fmt.Sprintf("The triage agent is replacing the server. You will be woken only if the replacement fails or is not done by %s. Follow the steps on the incident's page.", formatTeamTime(wake, now, zone))
 }
 
 // resolvedSOSText is the title and message of a resolved SOS's notification.
 // An SOS that waited for a server replacement, and woke nobody, resolves with
-// the partner of the replacement's start warn: the person heard "Your site is
-// down: TITLE", so they hear "Your site works again: TITLE". Once MMHotline
-// tried to wake someone, the SOS ended an emergency like any other, so the
-// ordinary text applies.
-func resolvedSOSText(ctx context.Context, tx *sql.Tx, i Incident) (title, message string, err error) {
+// the partner of the replacement's start warn. Otherwise it sends the
+// resolution summary and outage duration rather than re-sending the opening
+// failure message.
+func resolvedSOSText(ctx context.Context, tx *sql.Tx, i Incident, resolvingAlertID, actorName, how, note string, at time.Time) (title, message string, err error) {
 	held, err := wasHeldForAServerReplacement(ctx, tx, i.ID)
-	if err != nil || !held {
-		return i.Title, i.Message, err
+	if err != nil {
+		return "", "", err
 	}
-	var woken bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deliveries WHERE incident_id=? AND purpose='sos_escalation' AND `+attemptedDelivery+`)`, i.ID).Scan(&woken); err != nil || woken {
-		return i.Title, i.Message, err
+	if held {
+		var woken bool
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deliveries WHERE incident_id=? AND purpose='sos_escalation' AND `+attemptedDelivery+`)`, i.ID).Scan(&woken); err != nil {
+			return "", "", err
+		}
+		if !woken {
+			clean := humanizeAlertTitle(i.Title)
+			prefix := "Server replaced: "
+			if isPublicSiteSOSTitle(i.Title) {
+				prefix = "Your site works again: "
+			}
+			return truncateRunes(prefix+clean, 256), "The triage agent's server replacement fixed it; nobody needed to be woken.", nil
+		}
 	}
-	return truncateRunes("Your site works again: "+i.Title, 256), "The triage agent's server replacement fixed it; nobody needed to be woken.", nil
+	if resolvingAlertID == "" && actorName == "" {
+		var actionActor, actionMsg, actionNote string
+		var occurred int64
+		err := tx.QueryRowContext(ctx, `SELECT actor,message,related_alert_id,note,occurred_at FROM incident_actions WHERE incident_id=? AND kind='resolved' ORDER BY id DESC LIMIT 1`, i.ID).Scan(&actionActor, &actionMsg, &resolvingAlertID, &actionNote, &occurred)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", "", err
+		}
+		if err == nil {
+			if name, nameErr := incidentActorName(ctx, tx, actionActor); nameErr == nil {
+				actorName = name
+			}
+			note = actionNote
+			if occurred > 0 {
+				at = time.Unix(occurred, 0).UTC()
+			}
+		}
+	}
+	if at.IsZero() {
+		at = i.ResolvedAt
+	}
+	duration := outageDurationText(at.Sub(i.CreatedAt))
+	if resolvingAlertID != "" {
+		var resTitle, resMsg string
+		err := tx.QueryRowContext(ctx, `SELECT title,message FROM alerts WHERE id=?`, resolvingAlertID).Scan(&resTitle, &resMsg)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", "", err
+		}
+		if strings.TrimSpace(resTitle) == "" {
+			resTitle = i.Title
+		}
+		resMsg = strings.TrimSpace(resMsg)
+		summary := "Resolved after " + duration + "."
+		if resMsg != "" {
+			summary += "\n\n" + resMsg
+		}
+		return resTitle, summary, nil
+	}
+	if actorName == "" {
+		return i.Title, "Resolved after " + duration + ".", nil
+	}
+	summary := "Resolved by " + actorName + how + " after " + duration + "."
+	if note != "" {
+		summary += "\n\nNote: " + note
+	}
+	return i.Title, summary, nil
+}
+
+func outageDurationText(d time.Duration) string {
+	if d < time.Minute {
+		return "less than a minute"
+	}
+	hours := int(d / time.Hour)
+	minutes := int((d % time.Hour) / time.Minute)
+	if hours >= 24 {
+		days := hours / 24
+		remHours := hours % 24
+		if remHours == 0 {
+			return countText(days, "day", "days")
+		}
+		return countText(days, "day", "days") + " " + countText(remHours, "hour", "hours")
+	}
+	if hours > 0 {
+		if minutes == 0 {
+			return countText(hours, "hour", "hours")
+		}
+		return countText(hours, "hour", "hours") + " " + countText(minutes, "minute", "minutes")
+	}
+	return countText(minutes, "minute", "minutes")
 }
 
 // extendWaitForServerReplacement moves a waiting SOS's deadline to until,

@@ -49,7 +49,7 @@ func TestASessionOfWarnAlertsOnlyIsSeenAndStoppedOnItsOwnPage(t *testing.T) {
 	sessionID := openTriageSessionID(t, r.a)
 	page = dashboard()
 	pageInOrder(t, liveSectionText(page, "triage-agent-at-work"), "Triage agent Working", "Working on Disk of app002 is 97% full, and 1 more alert", "Since "+startedClock+".",
-		"1 step so far. The latest, at "+r.a.Now().UTC().Format("15:04")+", a command:", "ssh app002 df -h /var", "…")
+		"1 step so far. The latest, at "+r.a.Now().UTC().Format("15:04")+", Command:", "ssh app002 df -h /var", "…")
 	if !strings.Contains(page, `<a href="/triage-sessions/`+sessionID+`">Disk of app002 is 97% full, and 1 more alert</a>`) {
 		t.Fatalf("the dashboard does not open the triage session:\n%s", page)
 	}

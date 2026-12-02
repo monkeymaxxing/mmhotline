@@ -136,11 +136,12 @@ func (a *App) StartPlannedDowntime(ctx context.Context, p Principal, target plan
 		if _, err = tx.ExecContext(ctx, `INSERT INTO planned_downtimes(id,alert_source_id,until,reason,started_by_member_id,started_at) VALUES(?,?,?,?,?,?)`, NewID(), target.AlertSourceID, until.Unix(), reason, m.ID, now.Unix()); err != nil {
 			return err
 		}
-		message := fmt.Sprintf("%s started planned downtime until %s. MMHotline will not alert if %s until then.", m.Name, displayTime(until), what.stopsCheckingIn)
+		untilText := teamClockTime(ctx, tx, until, now)
+		message := fmt.Sprintf("%s started planned downtime until %s. MMHotline will not alert if %s until then.", m.Name, untilText, what.stopsCheckingIn)
 		if reason != "" {
 			message += " Reason: " + reason
 		}
-		return RecordSystemAlert(ctx, tx, "member:"+m.ID, "", "info", truncateRunes(m.Name+" started planned downtime for "+what.source+" until "+displayTime(until), 256), message, now)
+		return RecordSystemAlert(ctx, tx, "member:"+m.ID, "", "info", truncateRunes(m.Name+" started planned downtime for "+what.source+" until "+untilText, 256), message, now)
 	})
 }
 

@@ -103,7 +103,7 @@ func waitingRows(t *testing.T, a *App) []waitingRow {
 
 func approvalAlerts(t *testing.T, a *App, playbook string) int {
 	t.Helper()
-	return countRows(t, a, `SELECT count(*) FROM alerts WHERE severity='sos' AND title LIKE ?`, "Approval needed to run "+playbook+"%")
+	return countRows(t, a, `SELECT count(*) FROM alerts WHERE severity='sos' AND title LIKE ?`, "Approval needed to run "+playbookTitle(playbook)+"%")
 }
 
 // A person approves replace_failed_servers once, and the approval says
@@ -123,7 +123,7 @@ func TestOneApprovalCoversTheNamedPlaybooksOnceInTheSession(t *testing.T) {
 	}
 	approval := waitingRows(t, r.a)[0]
 	var message string
-	if err := r.a.Store.db.QueryRow(`SELECT message FROM alerts WHERE severity='sos' AND title LIKE 'Approval needed to run playbooks/replace_failed_servers.yml%'`).Scan(&message); err != nil || !strings.Contains(message, alsoApprovesSentence) {
+	if err := r.a.Store.db.QueryRow(`SELECT message FROM alerts WHERE severity='sos' AND title LIKE 'Approval needed to run Replace failed servers%'`).Scan(&message); err != nil || !strings.Contains(message, alsoApprovesSentence) {
 		t.Fatalf("the approval alert does not say what else it approves: %v %q", err, message)
 	}
 	// The page says it before the click, beside Approve and run.

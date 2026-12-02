@@ -69,7 +69,7 @@ func TestPlaybookRunNotificationMessages(t *testing.T) {
 				t.Fatal(err)
 			}
 			why := "The playbook run waits for your approval because MMHotline cannot check what 26 of the playbook's tasks do (the tasks use shell, reboot, and wait_for), and such tasks need Get permission, then act (1 approval)."
-			wantTitle := "Approval needed to run " + rebootUpdatesPlaybook + " in the inventory “servers”: it can change app001, app002, and staging01"
+			wantTitle := "Approval needed to run " + playbookTitle(rebootUpdatesPlaybook) + " in the inventory “servers”: it can change app001, app002, and staging01"
 			// Each message links the request's own page; the approval's
 			// incident page shows it in short. The warning came from a warn
 			// alert, so it has no incident.

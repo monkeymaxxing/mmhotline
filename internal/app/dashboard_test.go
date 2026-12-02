@@ -527,7 +527,7 @@ func TestIncidentActionLabelsAndSeverityBadges(t *testing.T) {
 			t.Fatalf("%s: %s", kind, got)
 		}
 	}
-	for severity, label := range map[string]string{"info": "Info", "warn": "Warning", "sos": "SOS", "resolved-info": "Resolved info", "resolved-warn": "Resolved warning", "resolved-sos": "Resolved SOS"} {
+	for severity, label := range map[string]string{"info": "Info", "warn": "Warning", "sos": "SOS", "resolved-info": "Cleared", "resolved-warn": "Resolved", "resolved-sos": "Resolved SOS"} {
 		if got := severityLabel(severity); got != label {
 			t.Fatalf("severity %s: %s", severity, got)
 		}

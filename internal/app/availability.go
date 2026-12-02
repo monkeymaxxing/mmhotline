@@ -183,12 +183,13 @@ func (a *App) SetPersonalAvailability(ctx context.Context, p Principal, kind str
 		if _, err = tx.ExecContext(ctx, `INSERT INTO member_availability(member_id,unavailable_until,revision) VALUES (?,?,?) ON CONFLICT(member_id) DO UPDATE SET unavailable_until=excluded.unavailable_until,revision=excluded.revision`, m.ID, deadlineUnix(state.UnavailableUntil), state.Revision); err != nil {
 			return err
 		}
-		title := m.Name + " is unavailable until " + displayTime(until)
-		message := m.Name + " is unavailable until " + until.UTC().Format(time.RFC3339) + "."
+		untilText := teamClockTime(ctx, tx, until, now)
+		title := m.Name + " is unavailable until " + untilText
+		message := m.Name + " is unavailable until " + untilText + "."
 		if until.IsZero() {
 			title, message = m.Name+" is available again", m.Name+" is available again."
 		}
-		return recordCoverageChange(ctx, tx, CoverageChange{Kind: "personal_" + kind, ActorMemberID: m.ID, MemberID: m.ID, Revision: state.Revision, At: now, Until: until, Severity: "warn", Title: title, Message: message})
+		return recordCoverageChange(ctx, tx, CoverageChange{Kind: "personal_" + kind, ActorMemberID: m.ID, MemberID: m.ID, Revision: state.Revision, At: now, Until: until, Severity: "info", Title: title, Message: message})
 	})
 	return state, err
 }
@@ -217,7 +218,8 @@ func (a *App) SetTeamMute(ctx context.Context, p Principal, until time.Time, exp
 		if _, err = tx.ExecContext(ctx, `UPDATE team_mute SET until_at=?,actor_member_id=?,revision=revision+1,expired=? WHERE id=1`, deadlineUnix(until), m.ID, until.IsZero()); err != nil {
 			return err
 		}
-		kind, severity, title, message := "team_mute_started", "warn", m.Name+" muted the team until "+displayTime(until)+": nobody is woken", m.Name+" muted the team until "+until.UTC().Format(time.RFC3339)+". Pushover notifications and automated voice calls are not sent."
+		untilText := teamClockTime(ctx, tx, until, now)
+		kind, severity, title, message := "team_mute_started", "warn", m.Name+" muted the team until "+untilText+": nobody is woken", m.Name+" muted the team until "+untilText+". Pushover notifications and automated voice calls are not sent."
 		if until.IsZero() {
 			kind, severity, title, message = "team_mute_ended", "resolved-warn", m.Name+" unmuted the team: MMHotline wakes people again", m.Name+" unmuted the team. Personal unavailability still applies."
 		}
@@ -264,7 +266,8 @@ func (a *App) SetOnCallClaim(ctx context.Context, p Principal, until time.Time, 
 		if _, err = tx.ExecContext(ctx, `UPDATE on_call_claim SET member_id=?,actor_member_id=?,until_at=?,revision=revision+1,expired=0 WHERE id=1`, m.ID, m.ID, deadlineUnix(until)); err != nil {
 			return err
 		}
-		if err = recordCoverageChange(ctx, tx, CoverageChange{Kind: "on_call_claim_started", ActorMemberID: m.ID, MemberID: m.ID, Revision: state.Revision + 1, At: now, Until: until, Severity: "warn", Title: m.Name + " takes on-call until " + displayTime(until), Message: m.Name + " has taken on-call until " + until.UTC().Format(time.RFC3339) + ". MMHotline contacts " + m.Name + " first. Incidents already assigned to a person keep the current owner."}); err != nil {
+		untilText := teamClockTime(ctx, tx, until, now)
+		if err = recordCoverageChange(ctx, tx, CoverageChange{Kind: "on_call_claim_started", ActorMemberID: m.ID, MemberID: m.ID, Revision: state.Revision + 1, At: now, Until: until, Severity: "info", Title: m.Name + " takes on-call until " + untilText, Message: m.Name + " has taken on-call until " + untilText + ". MMHotline contacts " + m.Name + " first. Incidents already assigned to a person keep the current owner."}); err != nil {
 			return err
 		}
 		state, err = ReadOnCallClaim(ctx, tx, now)
@@ -297,7 +300,7 @@ func (a *App) EndOnCallClaim(ctx context.Context, p Principal, expectedRevision 
 		if _, err = tx.ExecContext(ctx, `UPDATE on_call_claim SET expired=1,actor_member_id=?,revision=revision+1 WHERE id=1`, m.ID); err != nil {
 			return err
 		}
-		if err = recordCoverageChange(ctx, tx, CoverageChange{Kind: "on_call_claim_ended", ActorMemberID: m.ID, MemberID: state.MemberID, Revision: state.Revision + 1, At: now, Severity: "resolved-warn", Title: "On-call is back with the schedule", Message: m.Name + " gave on-call back to the schedule. The current schedule applies."}); err != nil {
+		if err = recordCoverageChange(ctx, tx, CoverageChange{Kind: "on_call_claim_ended", ActorMemberID: m.ID, MemberID: state.MemberID, Revision: state.Revision + 1, At: now, Severity: "info", Title: "On-call is back with the schedule", Message: m.Name + " gave on-call back to the schedule. The current schedule applies."}); err != nil {
 			return err
 		}
 		state, err = ReadOnCallClaim(ctx, tx, now)
@@ -371,7 +374,7 @@ func ExpireCoverage(ctx context.Context, tx *sql.Tx, now time.Time) ([]CoverageC
 		if _, err = tx.ExecContext(ctx, `UPDATE on_call_claim SET expired=1,revision=revision+1 WHERE id=1`); err != nil {
 			return nil, err
 		}
-		changes = append(changes, CoverageChange{Kind: "on_call_claim_expired", ActorMemberID: onCallClaim.ActorMemberID, MemberID: onCallClaim.MemberID, Revision: onCallClaim.Revision + 1, At: now, Until: onCallClaim.Until, Severity: "resolved-warn", Title: "On-call is back with the schedule", Message: "The temporary on-call duty ended. The current schedule applies."})
+		changes = append(changes, CoverageChange{Kind: "on_call_claim_expired", ActorMemberID: onCallClaim.ActorMemberID, MemberID: onCallClaim.MemberID, Revision: onCallClaim.Revision + 1, At: now, Until: onCallClaim.Until, Severity: "info", Title: "On-call is back with the schedule", Message: "The temporary on-call duty ended. The current schedule applies."})
 	}
 	for i := range changes {
 		if err = recordCoverageChange(ctx, tx, changes[i]); err != nil {

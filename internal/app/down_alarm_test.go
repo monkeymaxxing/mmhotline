@@ -332,7 +332,7 @@ func TestDownAlarmAllClearReachesThePeopleTheDownAlarmWoke(t *testing.T) {
 	r.advance(time.Minute)
 	r.round()
 	alerts := r.alertsTitled(t, "MMHotline runs again: it was down, and the MMHotline-down alarm woke you")
-	if len(alerts) != 1 || alerts[0].Severity != "info" || !strings.Contains(alerts[0].Message, "Pushover notification to Responder, due "+displayTime(stopped.Add(10*time.Minute))+": accepted by the service (HTTP 200)") {
+	if len(alerts) != 1 || alerts[0].Severity != "warn" || !strings.Contains(alerts[0].Message, "Pushover notification to Responder, due "+formatTeamTime(stopped.Add(10*time.Minute), r.a.Now().UTC(), time.UTC)+": accepted by the service (HTTP 200)") {
 		t.Fatalf("all-clear %+v", alerts)
 	}
 	var recipients []string
@@ -393,7 +393,7 @@ func TestDownAlarmSetUpAgainAnnouncesNoEarlierSends(t *testing.T) {
 	r.advance(time.Minute)
 	r.round()
 	alerts := r.alertsTitled(t, allClear)
-	if len(alerts) != 2 || !strings.Contains(alerts[0].Message+alerts[1].Message, "due "+displayTime(restopped.Add(10*time.Minute))) {
+	if len(alerts) != 2 || !strings.Contains(alerts[0].Message+alerts[1].Message, "due "+formatTeamTime(restopped.Add(10*time.Minute), r.a.Now().UTC(), time.UTC)) {
 		t.Fatalf("all-clears after a new alarm: %+v", alerts)
 	}
 }
@@ -650,7 +650,7 @@ func TestDownAlarmDashboardCardAndSendATest(t *testing.T) {
 	r.advance(20 * time.Second)
 	body := getPage(t, client, server.URL+"/dashboard")
 	panel := liveSectionText(body, "mmhotline-down-alarm")
-	pageInOrder(t, panel, "MMHotline-down alarm Checking in", "MMHotline last checked in just now.", "If MMHotline goes quiet, the MMHotline-down alarm wakes:", "THE PHONE MAY SOUND ONCE MORE. THERE IS NOTHING TO DO.", "Send a test now", "Where the MMHotline-down alarm is set up", "Set in", InstalledSettingsFilePath, "in mmhotline_down_alarm")
+	pageInOrder(t, panel, "MMHotline-down alarm Checking in", "MMHotline last checked in just now.", "If MMHotline goes quiet, the MMHotline-down alarm wakes:", "Your phone may ring once more during the test. Nothing is wrong.", "Send a test now", "Where the MMHotline-down alarm is set up", "Set in", InstalledSettingsFilePath, "in mmhotline_down_alarm")
 	for _, want := range []string{"Pushover notification to Responder after 5 minutes", "Automated voice call to Responder after 5 minutes", "Pushover notification to Responder after 10 minutes"} {
 		if !strings.Contains(panel, want) {
 			t.Errorf("the MMHotline-down alarm panel lacks %q", want)

@@ -133,7 +133,7 @@ templ commitReviewPageBody(frame pageFrame, data commitReviewPageData) {
 			<div class="panel-body stack">
 				<p>
 					if review.TriageAgentReview.NeedsAPerson() {
-						The triage agent decided that a person must review the commit, and sent its report at alert severity { review.TriageAgentReview.AlertSeverity }
+						The triage agent decided that a person must review the commit, and sent its report at alert severity { severityLabel(review.TriageAgentReview.AlertSeverity) }
 					} else {
 						The triage agent approved the commit
 					}

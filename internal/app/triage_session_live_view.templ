@@ -24,7 +24,7 @@ templ triageAgentAtWorkPanel(frame pageFrame, agent TriageAgentAtWork) {
 					}
 				</p>
 				if step := agent.LatestStep; step != nil {
-					<p class="faint small">{ countText(agent.Steps, "step", "steps") } so far. The latest, at { frame.Clock(step.OccurredAt) }, a { step.Kind }:</p>
+					<p class="faint small">{ countText(agent.Steps, "step", "steps") } so far. The latest, at { frame.Clock(step.OccurredAt) }, { step.PageKind() }:</p>
 					<pre class="step">{ step.Text }</pre>
 				} else {
 					<p class="faint small">No steps yet.</p>

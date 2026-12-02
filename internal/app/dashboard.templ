@@ -8,8 +8,8 @@ var alertSeverityOptions = []struct{ Value, Label string }{
 	{"info", "Info"},
 	{"warn", "Warning"},
 	{"sos", "SOS"},
-	{"resolved-info", "Resolved info"},
-	{"resolved-warn", "Resolved warning"},
+	{"resolved-info", "Cleared"},
+	{"resolved-warn", "Resolved"},
 	{"resolved-sos", "Resolved SOS"},
 }
 
@@ -24,9 +24,17 @@ func alertSeverityTag(severity string) string {
 	return "tag "
 }
 
-// alertsBody is the alert history: the filter form, then the alerts.
+// alertsBody is the Alerts & Activity log: quick view tabs, filters, then the alerts.
 templ alertsBody(frame pageFrame, data alertsPageData) {
+	<div class="row alert-pages" role="navigation" aria-label="Alert views">
+		<a class={ "btn", templ.KV("primary", data.View == "" || data.View == "all"), templ.KV("quiet", data.View != "" && data.View != "all") } href="/alerts">All</a>
+		<a class={ "btn", templ.KV("primary", data.View == "actionable"), templ.KV("quiet", data.View != "actionable") } href="/alerts?view=actionable">Actionable (SOS &amp; Warnings)</a>
+		<a class={ "btn", templ.KV("primary", data.View == "activity"), templ.KV("quiet", data.View != "activity") } href="/alerts?view=activity">Activity (Info)</a>
+	</div>
 	<form method="get" action="/alerts" class="panel panel-body alert-pages alert-filter-form">
+		if data.View != "" {
+			<input type="hidden" name="view" value={ data.View }/>
+		}
 		<div class="alert-filters">
 			<label class="field">Search title or message<input type="search" name="q" value={ data.Query } maxlength="256"/></label><label class="field">Severity<select name="severity"><option value="">All severities</option>
 					for _, option := range alertSeverityOptions {
@@ -37,16 +45,31 @@ templ alertsBody(frame pageFrame, data alertsPageData) {
 							}
 						>{ option.Label }</option>
 					}
+				</select></label><label class="field">Source<select name="source"><option value="">All sources</option>
+					<option value="system" if data.SourceID == "system" { selected }>Notice from MMHotline</option>
+					<option value="manual" if data.SourceID == "manual" { selected }>Raised by hand</option>
+					for _, src := range data.Sources {
+						<option
+							value={ src.ID }
+							if data.SourceID == src.ID {
+								selected
+							}
+						>{ src.Name }</option>
+					}
 				</select></label><label class="field">From date<input type="date" name="from" value={ data.From }/></label><label class="field">Through date<input type="date" name="until" value={ data.Until }/></label>
 		</div>
 		<div class="row">
 			<button class="btn">Filter alerts</button>
 			if data.HasFilters() {
-				<a class="btn quiet" href="/alerts">Clear filters</a>
+				if data.View != "" {
+					<a class="btn quiet" href={ "/alerts?view=" + data.View }>Clear filters</a>
+				} else {
+					<a class="btn quiet" href="/alerts">Clear filters</a>
+				}
 			}
 		</div>
 	</form>
-	<section class="panel alert-pages" aria-label="Alert history">
+	<section id="alerts-list" data-live class="panel alert-pages" aria-label="Alerts and activity">
 		if len(data.Alerts) > 0 {
 			<ul class="items">
 				for _, alert := range data.Alerts {
@@ -54,23 +77,24 @@ templ alertsBody(frame pageFrame, data alertsPageData) {
 						<div class="what">
 							<div class="row">
 								<span class={ alertSeverityTag(alert.Severity) }>{ severityLabel(alert.Severity) }</span><span class="small faint">Received { frame.Clock(alert.ReceivedAt) }, { frame.RelativeTime(alert.ReceivedAt) }</span>
+								if alert.HandledQuietly {
+									<span class="tag nodot">Handled quietly by triage</span>
+								}
 								if alert.TriageSummary != nil {
 									<span class="tag work nodot">Explained by triage agent</span>
 								}
 							</div>
 							<a class="title" href={ "/alerts/" + alert.ID }>@withBreaksAfterSeparators(alert.DisplayTitle)</a>
-							if alert.DisplayTitle != alert.Title {
-								<p class="small faint">Original alert: @withBreaksAfterSeparators(alert.Title)</p>
+							if alert.Snippet != "" {
+								<p class="small muted">{ alert.Snippet }</p>
 							}
-							<p class="small muted">
-								if alert.IncidentID != "" {
-									{ alert.Outcome }: <a href={ "/incidents/" + alert.IncidentID }>@withBreaksAfterSeparators(alert.IncidentTitle)</a>
-								} else {
-									{ alert.Outcome }
-								}
-							</p>
-							if alert.SourceID == "system" {
-								<p class="small faint">Notice from MMHotline</p>
+							if alert.IncidentID != "" {
+								<p class="small muted">{ alert.Outcome }: <a href={ "/incidents/" + alert.IncidentID }>@withBreaksAfterSeparators(alert.IncidentTitle)</a></p>
+							} else if alert.Outcome != "" {
+								<p class="small muted">{ alert.Outcome }</p>
+							}
+							if alert.SourceLabel != "" {
+								<p class="small faint">{ alert.SourceLabel }</p>
 							}
 						</div>
 					</li>
@@ -85,15 +109,11 @@ templ alertsBody(frame pageFrame, data alertsPageData) {
 	</section>
 }
 
-// alertHeading is the one alert's heading: breadcrumbs, the plain-English
-// title, and the original raw alert title quietly underneath when they differ.
-templ alertHeading(title, originalTitle string) {
+// alertHeading is the one alert's heading: breadcrumbs and the plain-English title.
+templ alertHeading(title string) {
 	<div>
-		<p class="crumbs"><a href="/alerts">Alert history</a> / Alert</p>
+		<p class="crumbs"><a href="/alerts">Alerts &amp; Activity</a> / Alert</p>
 		<h1>{ title }</h1>
-		if originalTitle != "" && originalTitle != title {
-			<p class="small faint alert-original">Original alert: @withBreaksAfterSeparators(originalTitle)</p>
-		}
 	</div>
 }
 
@@ -110,11 +130,11 @@ templ alertBody(frame pageFrame, alert alertView) {
 					}
 				</div>
 				<div class="panel-body">
-					if summary.Title != "" {
+					if summary.Title != "" && summary.Title != alert.DisplayTitle {
 						<p class="finding">{ summary.Title }</p>
 					}
-					if summary.Message != "" {
-						<div class="result">{ summary.Message }</div>
+					if body := triageReportBodyWithoutDuplicateTitle(summary.Title, summary.Message); body != "" {
+						<div class="result">{ body }</div>
 					}
 					if !summary.ReceivedAt.IsZero() {
 						<p class="small faint">Reported by the triage agent at { frame.Clock(summary.ReceivedAt) }, { frame.RelativeTime(summary.ReceivedAt) }.</p>
@@ -140,13 +160,11 @@ templ alertBody(frame pageFrame, alert alertView) {
 			</div>
 			<div class="panel-body">
 				<p>{ capitalize(severityMeaning(alert.Severity)) }.</p>
-				<p>
-					if alert.IncidentID != "" {
-						{ alert.Outcome }: <a href={ "/incidents/" + alert.IncidentID }>@withBreaksAfterSeparators(alert.IncidentTitle)</a>
-					} else {
-						{ alert.Outcome }
-					}
-				</p>
+				if alert.IncidentID != "" {
+					<p>{ alert.Outcome }: <a href={ "/incidents/" + alert.IncidentID }>@withBreaksAfterSeparators(alert.IncidentTitle)</a></p>
+				} else if alert.Outcome != "" {
+					<p>{ alert.Outcome }</p>
+				}
 				if alert.PassedOverForTheRunLimit {
 					<p id="passed-over-for-the-run-limit" class="line-warn">{ runLimitPassedOverLine }</p>
 				}
@@ -175,11 +193,11 @@ templ alertBody(frame pageFrame, alert alertView) {
 				if alert.Notes != "" && alert.Severity != "resolved-sos" {
 					<p class="small muted">{ alert.Notes }</p>
 				}
-				if repeats := repeatsSentence(alert.RepeatCount, alert.LastRepeatTitle); repeats != "" {
+				if repeats := repeatsSentence(alert.RepeatCount, humanizeAlertTitle(alert.LastRepeatTitle)); repeats != "" {
 					<p id="repeats" class="small muted" data-live>{ repeats }</p>
 				}
-				if alert.SourceID == "system" {
-					<p class="small faint">Notice from MMHotline</p>
+				if alert.SourceLabel != "" {
+					<p class="small faint">{ alert.SourceLabel }</p>
 				}
 			</div>
 		</section>
@@ -197,6 +215,10 @@ templ alertBody(frame pageFrame, alert alertView) {
 			<summary>Alert IDs and sender details</summary>
 			<div class="body">
 				<dl class="kv">
+					if alert.DisplayTitle != alert.Title {
+						<dt>Original alert title</dt>
+						<dd><code>@withBreaksAfterSeparators(alert.Title)</code></dd>
+					}
 					<dt>Alert ID</dt>
 					<dd><code>{ alert.ID }</code></dd>
 					<dt>Alert source ID</dt>
@@ -465,5 +487,30 @@ templ dashboardBody(frame pageFrame, view dashboardView) {
 			@downAlarmPanel(frame, *view.DownAlarm, view.CSRF, view.settingsFileNoticeView)
 		}
 	</div>
+	<section id="recent-activity" data-live class="panel" aria-labelledby="recent-activity-heading">
+		<div class="panel-head">
+			<h2 id="recent-activity-heading">Recent activity</h2>
+			<a href="/alerts?view=activity" class="small">View all activity</a>
+		</div>
+		if len(view.RecentActivity) > 0 {
+			<ul class="items">
+				for _, item := range view.RecentActivity {
+					<li>
+						<div class="what">
+							<div class="row">
+								<span class={ alertSeverityTag(item.Severity) }>{ severityLabel(item.Severity) }</span><span class="small faint">{ frame.Clock(item.ReceivedAt) }, { frame.RelativeTime(item.ReceivedAt) }</span>
+							</div>
+							<a class="title" href={ "/alerts/" + item.ID }>@withBreaksAfterSeparators(item.Title)</a>
+							if item.Snippet != "" {
+								<p class="small muted">{ item.Snippet }</p>
+							}
+						</div>
+					</li>
+				}
+			</ul>
+		} else {
+			<p class="panel-body small muted">No recent informational activity. Info events are recorded quietly here and in <a href="/alerts?view=activity">Alerts &amp; Activity</a> without pinging your phone.</p>
+		}
+	</section>
 	@systemPanelsBody(frame, view.System)
 }

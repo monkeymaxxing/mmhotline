@@ -226,7 +226,7 @@ func downAlarmPanel(frame pageFrame, alarm DownAlarmView, csrf string, notice se
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, "</div><div class=\"panel-foot down-alarm-foot\"><details class=\"fold\"><summary>Test the alarm</summary><div class=\"stack down-alarm-test\"><p class=\"line-warn small\"><strong>THE PHONE MAY SOUND ONCE MORE. THERE IS NOTHING TO DO.</strong></p><form method=\"post\" action=\"/mmhotline-down-alarm/send-test\" class=\"row\"><input type=\"hidden\" name=\"csrf\" value=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, "</div><div class=\"panel-foot down-alarm-foot\"><details class=\"fold\"><summary>Test the alarm</summary><div class=\"stack down-alarm-test\"><p class=\"line-warn small\"><strong>Your phone may ring once more during the test. Nothing is wrong.</strong></p><form method=\"post\" action=\"/mmhotline-down-alarm/send-test\" class=\"row\"><input type=\"hidden\" name=\"csrf\" value=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

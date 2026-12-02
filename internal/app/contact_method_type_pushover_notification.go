@@ -261,10 +261,10 @@ func withPushoverDevice(fields url.Values, settings string) url.Values {
 	return fields
 }
 
-// pushoverGroupKeyWarning is shown, in capitals on its own line, when a
-// person adds a group key. name is the contact method owner's name.
+// pushoverGroupKeyWarning is shown when a person adds a group key instead of
+// their own Pushover user key. name is the contact method owner's name.
 func pushoverGroupKeyWarning(name string) string {
-	return fmt.Sprintf("THIS IS A PUSHOVER GROUP KEY. ACKNOWLEDGING ON A PHONE WILL NOT CLAIM THE INCIDENT FOR %s. USE %s'S OWN PUSHOVER USER KEY. CLAIMING ON THE INCIDENT'S PAGE STILL WORKS.", strings.ToUpper(name), strings.ToUpper(name))
+	return fmt.Sprintf("This is a Pushover group key. Acknowledging on a phone will not claim the incident for %s. Use %s's own Pushover user key instead (claiming on the incident's page still works).", name, name)
 }
 
 // pushoverUserKeyHelp follows the group key warning and says where the
@@ -350,10 +350,7 @@ func (c *PushoverNotificationContactMethodType) Send(ctx context.Context, m Cont
 			// claim result, keeps its own text.
 			text = m.AlertMessage
 			if m.NotesFromMmhotline != "" {
-				text += "\nNotes: " + m.NotesFromMmhotline
-			}
-			if !m.AlertReceivedAt.IsZero() {
-				text += "\nAt: " + m.AlertReceivedAt.UTC().Format(time.RFC3339)
+				text = appendNotificationLine(text, "Notes: "+m.NotesFromMmhotline)
 			}
 		}
 		text = strings.TrimLeft(text, "\n")

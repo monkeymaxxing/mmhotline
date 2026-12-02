@@ -160,15 +160,15 @@ type deliveryOutcome struct {
 }
 
 // defaultSubscriptions are the severities a new contact method subscribes
-// to when nobody chose them: SOS and Warning for a person's own contact
-// method, so Info stays quiet until the person turns it on; every severity
-// for one shared with the team, such as a team chat, and for one that
+// to when nobody chose them: SOS and Warning for both personal contact
+// methods and shared team chats, so Info stays quietly in MMHotline's
+// Alerts & Activity log until turned on; every severity for one that
 // programs read; SOS alone for a contact method type that carries only SOS.
 func (f ContactMethodTypeFacts) defaultSubscriptions(shared bool) []string {
 	switch {
 	case f.SOSOnly:
 		return []string{"sos"}
-	case shared || f.ForMachines:
+	case f.ForMachines:
 		return []string{"sos", "warn", "info"}
 	}
 	return []string{"sos", "warn"}

@@ -648,7 +648,7 @@ func TestContactMethodEmailSubjectsAndPurposes(t *testing.T) {
 		purposes[delivery.Purpose] = true
 		switch delivery.Purpose {
 		case "contact_method_test":
-			if delivery.Subject != "MMHotline test message" || !strings.Contains(delivery.Message, "This is a test of this contact method, not an incident.") || delivery.PurposeLabel() != "Test" {
+			if delivery.Subject != "MMHotline test message" || !strings.Contains(delivery.Message, "This is a test message from MMHotline") || delivery.PurposeLabel() != "Test" {
 				t.Fatal(delivery)
 			}
 		case "system_notice":
@@ -711,13 +711,12 @@ func TestContactMethodSaveQueuesTestsOnlyForNewDestinations(t *testing.T) {
 	deliveryTestClock(a)
 	p := memberFixture(t, a, "save-test@example.test").Principal
 	ctx := context.Background()
-	m, _ := a.CurrentMember(ctx, p)
 	c, err := a.SaveContactMethod(ctx, p, ContactMethodInput{ContactMethodType: "email", Fields: map[string]string{"email_address": "first@example.test"}, Subscriptions: []string{"sos"}, SendWhileUnavailableOrMuted: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ds := deliveriesOf(t, a, c.ID)
-	if len(ds) != 1 || ds[0].Purpose != "contact_method_test" || ds[0].SentTo != "first@example.test" || !strings.Contains(ds[0].Message, m.Name+" added this contact method at "+a.Now().UTC().Format(time.RFC3339)) || !strings.Contains(ds[0].Message, "not an incident") {
+	if len(ds) != 1 || ds[0].Purpose != "contact_method_test" || ds[0].SentTo != "first@example.test" || !strings.Contains(ds[0].Message, "This is a test message from MMHotline") || !strings.Contains(ds[0].Message, "Nothing is wrong.") {
 		t.Fatalf("new destination: %+v", ds)
 	}
 	if err = a.SendContactMethodTest(ctx, p, c.ID); !errors.Is(err, ErrRateLimited) {
@@ -735,7 +734,7 @@ func TestContactMethodSaveQueuesTestsOnlyForNewDestinations(t *testing.T) {
 		if d.SentTo == "first@example.test" && d.State == "cancelled" {
 			continue
 		}
-		if d.SentTo == "second@example.test" && d.State == "queued" && strings.Contains(d.Message, m.Name+" changed this contact method at "+a.Now().UTC().Format(time.RFC3339)) {
+		if d.SentTo == "second@example.test" && d.State == "queued" && strings.Contains(d.Message, "This is a test message from MMHotline") && strings.Contains(d.Message, "Nothing is wrong.") {
 			continue
 		}
 		t.Fatalf("changed destination: %+v", d)

@@ -35,20 +35,18 @@ type Alert struct {
 	PassedOverForTheRunLimit bool
 }
 
-// happenedGap describes a late arrival: "Happened at 14:02 UTC. Received at
-// 14:31 UTC (29 minutes later)." It is empty unless the alert arrived more
-// than two minutes after it happened on the sender's clock.
+// happenedGap describes a late arrival in the team's time zone: "Happened at
+// 14:02 EET. Received at 14:31 EET (29 minutes later)." It is empty unless the
+// alert arrived more than two minutes after it happened on the sender's clock.
 func happenedGap(happened, received time.Time) string {
+	return happenedGapInZone(happened, received, time.UTC)
+}
+
+func happenedGapInZone(happened, received time.Time, zone *time.Location) string {
 	if receivedLater(happened, received) == "" {
 		return ""
 	}
-	format := func(t time.Time) string {
-		if t.UTC().Format("2006-01-02") == received.UTC().Format("2006-01-02") {
-			return t.UTC().Format("15:04 UTC")
-		}
-		return t.UTC().Format("2006-01-02 15:04 UTC")
-	}
-	return fmt.Sprintf("Happened at %s. Received at %s (%s).", format(happened), format(received), receivedLater(happened, received))
+	return fmt.Sprintf("Happened at %s. Received at %s (%s).", formatTeamTime(happened, received, zone), formatTeamTime(received, received, zone), receivedLater(happened, received))
 }
 
 // receivedLater says how much later than it happened an alert arrived, such
@@ -72,6 +70,7 @@ func receivedLater(happened, received time.Time) string {
 // manualAlertSourceID, and testAlertSourceID.
 type AlertFilter struct {
 	Query, Severity, IncidentID, SourceID string
+	Severities                            []string
 	Before                                int64
 	Limit                                 int
 	From, Until                           time.Time
@@ -565,6 +564,11 @@ func (a *App) ListAlerts(ctx context.Context, p Principal, f AlertFilter) ([]Ale
 	if f.Severity != "" && !validSeverity(f.Severity) {
 		return nil, fmt.Errorf("%w: severity must be one of: info, warn, sos, resolved-info, resolved-warn, resolved-sos", ErrInvalid)
 	}
+	for _, s := range f.Severities {
+		if !validSeverity(s) {
+			return nil, fmt.Errorf("%w: severity must be one of: info, warn, sos, resolved-info, resolved-warn, resolved-sos", ErrInvalid)
+		}
+	}
 	if f.Limit < 1 || f.Limit > 100 || len(f.Query) > 256 || f.Before < 0 {
 		return nil, ErrInvalid
 	}
@@ -581,6 +585,11 @@ func (a *App) ListAlerts(ctx context.Context, p Principal, f AlertFilter) ([]Ale
 		if f.Severity != "" {
 			where = append(where, "severity=?")
 			args = append(args, f.Severity)
+		} else if len(f.Severities) > 0 {
+			where = append(where, "severity IN ("+sqlPlaceholders(len(f.Severities))+")")
+			for _, s := range f.Severities {
+				args = append(args, s)
+			}
 		}
 		if f.IncidentID != "" {
 			// A mistyped ID would list no alerts, which reads as a quiet incident.

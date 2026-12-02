@@ -90,7 +90,7 @@ func TestTakingOverStopsTheRunAndHandsOver(t *testing.T) {
 	if panel := liveSectionText(page, "triage-agent"); !strings.Contains(panel, "The triage agent is looking into the incident now.") || !strings.Contains(panel, "Take over from the agent") {
 		t.Errorf("the incident's triage agent panel: %q", panel)
 	}
-	if steps := liveSectionText(page, "triage-agent-steps"); !strings.Contains(steps, "command pg_lsclusters on db001") {
+	if steps := liveSectionText(page, "triage-agent-steps"); !strings.Contains(steps, "Command pg_lsclusters on db001") {
 		t.Errorf("the agent's steps: %q", steps)
 	}
 	if !strings.Contains(page, `action="/triage-sessions/`+sessionID+`/stop"`) {
@@ -183,7 +183,7 @@ func TestTakingOverStopsTheRunAndHandsOver(t *testing.T) {
 	if because := triageSessionEndedBecause(t, r.a, sessionID); because != ended {
 		t.Fatalf("the session ended because %q", because)
 	}
-	if page = incidentPage(); !strings.Contains(page, ended) {
+	if page = incidentPage(); !strings.Contains(page, "A person took over: Responder stopped the triage agent.") {
 		t.Fatalf("the ended session on the page: %s", page)
 	}
 	r.alert(t, "warn", "Disk of app002 is 97% full", "")

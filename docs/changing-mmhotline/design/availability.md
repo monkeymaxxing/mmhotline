@@ -44,10 +44,11 @@ unavailable. Label each duration input “For how long”, with examples such as
 30m, 2h, or 3d.
 
 Commit the change before displaying confirmation. A person's action on
-personal unavailability produces a warn notice with the duration, routed
-using the new state. The UI always shows the committed result.
-Contact methods with `send_while_unavailable_or_muted` enabled can deliver
-the notice, subject to team mute.
+personal unavailability records an Info notice with the end time in the team's
+time zone, routed using the new state (so it stays quietly in Alerts & Activity
+unless a contact method opts into Info). The UI always shows the committed
+result. Contact methods with `send_while_unavailable_or_muted` enabled can
+deliver the notice, subject to team mute.
 
 ## Team mute
 
@@ -135,7 +136,8 @@ call”; while someone took it, the panel says “{name} took on call until
 available reads “Make yourself available before taking on call.” The person who took on-call, or an administrator, gets
 “Give on call back to the schedule” while the on-call duty lasts.
 
-Taking on call records a warn alert.
+Taking on call records an Info notice (staying quietly in Alerts & Activity
+unless a contact method opts into Info).
 Notices say “{name} takes
 on-call until {time}”, and “On-call is back with the schedule” when someone
 gives on-call back or the on-call period ends. Giving on call back, or its time ending,

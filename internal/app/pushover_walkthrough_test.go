@@ -16,8 +16,8 @@ func TestAddingAPushoverGroupKeyWarnsInCapitalsAndStillSaves(t *testing.T) {
 		return commandRequest(t, r.a, CommandRequest{Group: "contact-methods", Action: "add", ContactMethods: ContactMethodsCommandRequest{SignInEmailAddress: "pushover@example.test", ContactMethodType: "pushover_notification", PushoverUserKey: key, AlertSeverities: &severities}}, 200)
 	}
 	result, raw := add(fakesendingservices.PushoverGroupKey)
-	name := strings.ToUpper(memberNameFor(t, r, "pushover@example.test"))
-	want := "THIS IS A PUSHOVER GROUP KEY. ACKNOWLEDGING ON A PHONE WILL NOT CLAIM THE INCIDENT FOR " + name + ". USE " + name + "'S OWN PUSHOVER USER KEY. CLAIMING ON THE INCIDENT'S PAGE STILL WORKS."
+	name := memberNameFor(t, r, "pushover@example.test")
+	want := "This is a Pushover group key. Acknowledging on a phone will not claim the incident for " + name + ". Use " + name + "'s own Pushover user key instead (claiming on the incident's page still works)."
 	if result.PushoverGroupKeyWarning != want || len(result.ContactMethods) != 1 {
 		t.Fatalf("warning %q, want %q; result %+v", result.PushoverGroupKeyWarning, want, result)
 	}

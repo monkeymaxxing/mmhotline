@@ -194,12 +194,12 @@ func TestDashboardShowsServersChangesAndChecklist(t *testing.T) {
 	// day when it is not today.
 	serversNoWBR := strings.ReplaceAll(page, "<wbr>", "")
 	serversText := liveSectionText(serversNoWBR, "system-servers")
-	pageInOrder(t, serversText, "Servers", "2 urgent · 1 warning",
-		"app002", "App servers", "Urgent",
+	pageInOrder(t, serversText, "Servers", "2 SOS · 1 warning",
+		"app002", "App servers", "SOS",
 		"Root disk usage", "96% used, limit 90% · failing since 09:58",
 		"Every systemd unit", "caddy.service — failed · failing since 09:59",
 		"View alerts", "Technical details", "disk/root_disk_usage", "systemd/every_systemd_unit",
-		"db01", "Database servers", "Urgent",
+		"db01", "Database servers", "SOS",
 		"Silent: the server's last report arrived at 09:50",
 		"Last known: Replication lag", "lag 40s · failing since 09:45",
 		"View alerts", "Technical details", "postgresql/replication_lag",
@@ -319,11 +319,11 @@ func TestDashboardServersSeverityAndGrouping(t *testing.T) {
 		    {"name": "util01", "state": "reporting", "exit_code": 0}
 		  ]
 		}`)
-		if !strings.Contains(sectionHTML, `<span class="tag sos">1 urgent · 1 warning · 1 notice</span>`) {
+		if !strings.Contains(sectionHTML, `<span class="tag sos">1 SOS · 1 warning · 1 info</span>`) {
 			t.Fatalf("expected mixed severity header badge:\n%s", sectionHTML)
 		}
 		pageInOrder(t, sectionHTML, `class="server sos"`, "zebra01", `class="server warn"`, "alpha01", `class="server info"`, "beta01")
-		pageInOrder(t, sectionText, "zebra01", "Urgent", "alpha01", "Warning", "beta01", "Info", "util01")
+		pageInOrder(t, sectionText, "zebra01", "SOS", "alpha01", "Warning", "beta01", "Info", "util01")
 	})
 
 	t.Run("info only shows neutral notice", func(t *testing.T) {
@@ -333,7 +333,7 @@ func TestDashboardServersSeverityAndGrouping(t *testing.T) {
 		    {"name": "app002", "state": "reporting", "exit_code": 0}
 		  ]
 		}`)
-		if !strings.Contains(sectionHTML, `<span class="tag">1 of 2 has a notice</span>`) {
+		if !strings.Contains(sectionHTML, `<span class="tag">1 of 2 has an info alert</span>`) {
 			t.Fatalf("expected neutral notice header badge:\n%s", sectionHTML)
 		}
 		if !strings.Contains(sectionHTML, `class="server info"`) || !strings.Contains(sectionHTML, `<span class="tag">Info</span>`) {
@@ -350,8 +350,8 @@ func TestDashboardServersSeverityAndGrouping(t *testing.T) {
 		    {"name": "s4-empty-defaults-sos", "state": "silent", "exit_code": 1, "last_report_received_at": "2026-10-27T09:50:00Z"}
 		  ]
 		}`)
-		if !strings.Contains(sectionHTML, `<span class="tag sos">2 urgent · 2 warnings</span>`) {
-			t.Fatalf("expected 2 urgent and 2 warnings:\n%s", sectionHTML)
+		if !strings.Contains(sectionHTML, `<span class="tag sos">2 SOS · 2 warnings</span>`) {
+			t.Fatalf("expected 2 SOS and 2 warnings:\n%s", sectionHTML)
 		}
 		pageInOrder(t, sectionHTML,
 			`class="server sos"`, "s3-sos-direct",
@@ -360,8 +360,8 @@ func TestDashboardServersSeverityAndGrouping(t *testing.T) {
 			`class="server warn"`, "s2-warn-fallback",
 		)
 		pageInOrder(t, sectionText,
-			"s3-sos-direct", "Urgent", "Silent: the server's last report arrived at 09:50",
-			"s4-empty-defaults-sos", "Urgent",
+			"s3-sos-direct", "SOS", "Silent: the server's last report arrived at 09:50",
+			"s4-empty-defaults-sos", "SOS",
 			"s1-warn-direct", "Warning",
 			"s2-warn-fallback", "Warning",
 		)
@@ -431,13 +431,13 @@ func TestDashboardServersSeverityAndGrouping(t *testing.T) {
 		    {"name": "app002", "state": "reporting", "exit_code": 1, "report": {"summary": {"attention": [{"check": "disk/root_disk_usage", "state": "failing", "since": "2026-10-27T09:58:00Z", "message": "96% used"}]}}}
 		  ]
 		}`)
-		if !strings.Contains(sectionHTML, `<span class="tag sos">1 of 2 urgent</span>`) {
-			t.Fatalf("expected 1 of 2 urgent header tag:\n%s", sectionHTML)
+		if !strings.Contains(sectionHTML, `<span class="tag sos">1 of 2 SOS</span>`) {
+			t.Fatalf("expected 1 of 2 SOS header tag:\n%s", sectionHTML)
 		}
 		if !strings.Contains(sectionHTML, `class="server sos"`) {
 			t.Fatalf("expected SOS card when alert_severity is omitted:\n%s", sectionHTML)
 		}
-		pageInOrder(t, sectionText, "1 of 2 urgent", "app002", "Urgent", "Root disk usage", "96% used · failing since 09:58")
+		pageInOrder(t, sectionText, "1 of 2 SOS", "app002", "SOS", "Root disk usage", "96% used · failing since 09:58")
 	})
 }
 

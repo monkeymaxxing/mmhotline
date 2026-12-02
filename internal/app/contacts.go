@@ -448,7 +448,9 @@ func queueContactMethodTest(ctx context.Context, tx *sql.Tx, c ContactMethod, ac
 	if action != "requested a test of" {
 		notificationKey = "contact_method_saved/" + key
 	}
-	return insertDelivery(ctx, tx, Delivery{ID: key, NotificationKey: notificationKey, ContactMethodID: c.ID, ContactMethodRevision: c.Revision, MemberID: c.MemberID, ContactMethodType: c.ContactMethodType, SentTo: c.SentTo, Purpose: "contact_method_test", Subject: "MMHotline test message", Message: fmt.Sprintf("%s %s this contact method at %s.\n\nThis is a test of this contact method, not an incident.", actorName, action, now.UTC().Format(time.RFC3339)), State: "queued", CreatedAt: now, NextAttempt: now})
+	when := teamClockTime(ctx, tx, now, now)
+	msg := fmt.Sprintf("This is a test message from MMHotline to confirm alerts can reach you here. Nothing is wrong.\n\nSent at %s.", when)
+	return insertDelivery(ctx, tx, Delivery{ID: key, NotificationKey: notificationKey, ContactMethodID: c.ID, ContactMethodRevision: c.Revision, MemberID: c.MemberID, ContactMethodType: c.ContactMethodType, SentTo: c.SentTo, Purpose: "contact_method_test", Subject: "MMHotline test message", Message: msg, State: "queued", CreatedAt: now, NextAttempt: now})
 }
 
 func baseNotificationSeverity(severity string) string {

@@ -80,6 +80,7 @@ type fleetViewNode struct {
 // fleetViewAttention is one check on a server that needs attention.
 type fleetViewAttention struct {
 	Check         string    `json:"check"`
+	WhatIsChecked string    `json:"what_is_checked,omitempty"`
 	Finding       string    `json:"finding"`
 	State         string    `json:"state"`
 	AlertSeverity string    `json:"alert_severity"`

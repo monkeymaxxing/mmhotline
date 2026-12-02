@@ -114,7 +114,7 @@ func TestCommandContactMethodsDefaultAlertSeverities(t *testing.T) {
 		want []string
 	}{
 		{"a person's own email", ContactMethodsCommandRequest{SignInEmailAddress: members[1].SignInEmailAddress, ContactMethodType: "email", EmailAddress: "own@example.com"}, []string{"sos", "warn"}},
-		{"an email shared with the team", ContactMethodsCommandRequest{SharedWithTeam: true, ContactMethodType: "email", EmailAddress: "team@example.com"}, []string{"sos", "warn", "info"}},
+		{"an email shared with the team", ContactMethodsCommandRequest{SharedWithTeam: true, ContactMethodType: "email", EmailAddress: "team@example.com"}, []string{"sos", "warn"}},
 		{"no alerts, chosen", ContactMethodsCommandRequest{SignInEmailAddress: members[1].SignInEmailAddress, ContactMethodType: "email", EmailAddress: "quiet@example.com", AlertSeverities: &none}, []string{}},
 	} {
 		if got := add(test.in); strings.Join(slices.Sorted(slices.Values(got)), ",") != strings.Join(slices.Sorted(slices.Values(test.want)), ",") {
@@ -150,7 +150,7 @@ func TestCommandContactMethodsHandlerAndPageOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(methods[0].LastTest.Message, "the mmhotline command, run by alice added") {
+	if !strings.Contains(methods[0].LastTest.Message, "This is a test message from MMHotline") {
 		t.Fatal(methods[0].LastTest.Message)
 	}
 	lastTest := result.ContactMethods[0].LastTestMessage

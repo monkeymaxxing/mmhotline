@@ -23,15 +23,15 @@ func (a *App) RegisterContactMethodRoutes(mux *http.ServeMux) {
 
 type contactMethodView struct {
 	ContactMethod
-	Facts                            ContactMethodTypeFacts
-	Value                            string
-	Device                           string // Pushover device name typed into the add form
-	CardTitleInSentence              string
-	OwnerName                        string
-	CSRF                             string
-	LastTestView                     *deliveryPageView
-	SigningSecretIDs                 []string
-	CanEdit, Info, Warn, SOS, Shared bool
+	Facts                                           ContactMethodTypeFacts
+	Value                                           string
+	Device                                          string // Pushover device name typed into the add form
+	CardTitleInSentence                             string
+	OwnerName                                       string
+	CSRF                                            string
+	LastTestView                                    *deliveryPageView
+	SigningSecretIDs                                []string
+	CanEdit, Info, Warn, SOS, Shared, ViewerIsAdmin bool
 }
 type contactMethodPageData struct {
 	CSRF, Error, Notice string
@@ -103,7 +103,7 @@ func lastTestClass(method contactMethodView) string {
 
 func (a *App) viewContactMethod(ctx context.Context, p Principal, c ContactMethod, m Member) contactMethodView {
 	facts, _ := contactMethodTypeFacts(c.ContactMethodType)
-	v := contactMethodView{ContactMethod: c, Facts: facts, Value: c.Setting(facts.ValueField), CanEdit: canEditContactMethod(m, c), Info: containsMember(c.Subscriptions, "info"), Warn: containsMember(c.Subscriptions, "warn"), SOS: containsMember(c.Subscriptions, "sos"), Shared: c.MemberID == ""}
+	v := contactMethodView{ContactMethod: c, Facts: facts, Value: c.Setting(facts.ValueField), CanEdit: canEditContactMethod(m, c), Info: containsMember(c.Subscriptions, "info"), Warn: containsMember(c.Subscriptions, "warn"), SOS: containsMember(c.Subscriptions, "sos"), Shared: c.MemberID == "", ViewerIsAdmin: m.Role == RoleAdministrator}
 	v.CardTitleInSentence = cardTitleInSentence(facts)
 	if c.LastTest != nil {
 		last := viewDelivery(*c.LastTest, m.ID, nil)

@@ -774,7 +774,7 @@ func (a *App) upgradeDownAlarmWorker(ctx context.Context, setup downAlarmSetup, 
 			return
 		}
 		err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
-			return RecordAdministratorNotice(ctx, tx, "warn", "MMHotline cannot update the MMHotline-down alarm, which still runs an older version", fmt.Sprintf("Since %s, MMHotline could not upload the new version of the MMHotline-down alarm's Worker to Cloudflare: %s\n\nWhile MMHotline's check-ins are accepted, the older version still wakes the person on call if MMHotline goes down. Often the Cloudflare API token stopped working, for example because the person who made it was removed from the account. In the Cloudflare dashboard, under Manage Account, then Account API Tokens, create a token with the permission Account › Workers Scripts › Edit, put it in mmhotline_down_alarm.cloudflare_api_token in the settings file, and apply the file, with your deploy tool or with sudo mmhotline settings apply. MMHotline tries again every hour.", displayTime(since), uploadErr), now)
+			return RecordAdministratorNotice(ctx, tx, "warn", "MMHotline cannot update the MMHotline-down alarm, which still runs an older version", fmt.Sprintf("Since %s, MMHotline could not upload the new version of the MMHotline-down alarm's Worker to Cloudflare: %s\n\nWhile MMHotline's check-ins are accepted, the older version still wakes the person on call if MMHotline goes down. Often the Cloudflare API token stopped working, for example because the person who made it was removed from the account. In the Cloudflare dashboard, under Manage Account, then Account API Tokens, create a token with the permission Account › Workers Scripts › Edit, put it in mmhotline_down_alarm.cloudflare_api_token in the settings file, and apply the file, with your deploy tool or with sudo mmhotline settings apply. MMHotline tries again every hour.", teamClockTime(ctx, tx, since, now), uploadErr), now)
 		})
 		if err != nil {
 			report(fmt.Errorf("MMHotline-down alarm: %w", err))
@@ -820,7 +820,7 @@ func (a *App) downAlarmCheckInFailed(ctx context.Context, setup downAlarmSetup, 
 		if err := tx.QueryRowContext(ctx, `SELECT check_ins_failing_alert_sent FROM mmhotline_down_alarm_setup WHERE id=1`).Scan(&sent); err != nil || sent {
 			return err
 		}
-		in := GenericAlert{Severity: "warn", Title: "MMHotline cannot reach the MMHotline-down alarm", Message: fmt.Sprintf("MMHotline's check-ins with the MMHotline-down alarm have failed since %s: %s\n\nWithout check-ins, the MMHotline-down alarm acts as if MMHotline were down: it sends its urgent alerts once, then nothing more, even if MMHotline really goes down later. On the MMHotline server, run: sudo mmhotline down-alarm show", displayTime(since), failure)}
+		in := GenericAlert{Severity: "warn", Title: "MMHotline cannot reach the MMHotline-down alarm", Message: fmt.Sprintf("MMHotline's check-ins with the MMHotline-down alarm have failed since %s: %s\n\nWithout check-ins, the MMHotline-down alarm acts as if MMHotline were down: it sends its urgent alerts once, then nothing more, even if MMHotline really goes down later. On the MMHotline server, run: sudo mmhotline down-alarm show", teamClockTime(ctx, tx, since, now), failure)}
 		if _, err := admitAlert(ctx, tx, "system", "system", "local:"+NewID(), "", in, nil, now); err != nil {
 			return err
 		}
@@ -898,13 +898,13 @@ func sendDownAlarmAllClear(ctx context.Context, tx *sql.Tx, sends []downalarm.Se
 	for _, send := range sends {
 		highest = max(highest, send.SendID)
 		view := downAlarmSendView(ctx, tx, send)
-		lines = append(lines, fmt.Sprintf("- %s to %s, due %s: %s", view.ContactMethodType, view.PersonName, displayTime(send.DueAt), downAlarmOutcomeLabel(send.SendOutcome, send.HTTPStatusCode)))
+		lines = append(lines, fmt.Sprintf("- %s to %s, due %s: %s", view.ContactMethodType, view.PersonName, teamClockTime(ctx, tx, send.DueAt, now), downAlarmOutcomeLabel(send.SendOutcome, send.HTTPStatusCode)))
 		if memberID := downAlarmSendMemberID(ctx, tx, send); memberID != "" && !containsMember(recipients, memberID) {
 			recipients = append(recipients, memberID)
 		}
 	}
-	message := fmt.Sprintf("MMHotline stopped checking in with the MMHotline-down alarm at %s, so the MMHotline-down alarm sent these urgent alerts:\n%s\n\nMMHotline is running again. Look at the alerts received while MMHotline was not checking in.", displayTime(sends[0].SilenceStartedAt), strings.Join(lines, "\n"))
-	in := GenericAlert{Severity: "info", Title: "MMHotline runs again: it was down, and the MMHotline-down alarm woke you", Message: message}
+	message := fmt.Sprintf("MMHotline stopped checking in with the MMHotline-down alarm at %s, so the MMHotline-down alarm sent these urgent alerts:\n%s\n\nMMHotline is running again. Look at the alerts received while MMHotline was not checking in.", teamClockTime(ctx, tx, sends[0].SilenceStartedAt, now), strings.Join(lines, "\n"))
+	in := GenericAlert{Severity: "warn", Title: "MMHotline runs again: it was down, and the MMHotline-down alarm woke you", Message: message}
 	if _, err := admitAlert(ctx, tx, "system", "system", "local:"+NewID(), "", in, recipients, now); err != nil {
 		return err
 	}

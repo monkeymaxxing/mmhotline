@@ -23,17 +23,21 @@ func TestAlertPagesShowWhatEachAlertDid(t *testing.T) {
 	for n, tc := range []struct{ severity, title, outcome string }{
 		{"sos", "Database down", "Opened SOS incident: Database down"},
 		{"sos", "Database still down", "Joined SOS incident: Database down"},
-		{"warn", "Certificate expires soon", "No SOS incident"},
-		{"info", "Deployment finished", "No SOS incident"},
+		{"warn", "Certificate expires soon", ""},
+		{"info", "Deployment finished", ""},
 		{"resolved-sos", "Database back", "Resolved SOS incident: Database down"},
 		{"resolved-sos", "Unmatched resolution", "No unresolved SOS incident matched the sender incident key. Nobody was notified."},
 	} {
 		body := fmt.Sprintf(`{"sender_alert_id":"alert-%d","sender_incident_key":"database","severity":%q,"title":%q,"message":"Full sender message","happened_at":"2026-10-30T17:40:00Z"}`, n, tc.severity, tc.title)
 		id := alertReceipt(t, intakeHTTP(h.app, p, source, body, h.app.Now()))
 		page := browser.get("/alerts/"+id, 200)
-		assertBreadcrumbBeforeTitle(t, page, "/alerts", "Alert history")
+		assertBreadcrumbBeforeTitle(t, page, "/alerts", "Alerts & Activity")
 		text := pageText(page)
-		for _, want := range []string{tc.outcome, "Received 13:45", "happened at 13:40", "(5 minutes later)", "Full alert message", "Full sender message", "Alert IDs and sender details", source.Source.ID} {
+		wants := []string{"Received 13:45", "happened at 13:40", "(5 minutes later)", "Full alert message", "Full sender message", "Alert IDs and sender details", source.Source.ID}
+		if tc.outcome != "" {
+			wants = append(wants, tc.outcome)
+		}
+		for _, want := range wants {
 			if !strings.Contains(text, want) {
 				t.Fatalf("%s missing %q: %s", tc.title, want, text)
 			}

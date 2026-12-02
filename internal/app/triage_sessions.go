@@ -537,7 +537,7 @@ func queueSOSNotificationAfterItsWait(ctx context.Context, tx *sql.Tx, incidentI
 	if err != nil {
 		return err
 	}
-	resolvedTitle, resolvedMessage, err := resolvedSOSText(ctx, tx, i)
+	resolvedTitle, resolvedMessage, err := resolvedSOSText(ctx, tx, i, "", "", "", "", i.ResolvedAt)
 	if err != nil {
 		return err
 	}

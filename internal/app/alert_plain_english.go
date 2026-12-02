@@ -268,30 +268,23 @@ func plainTriageReportTitle(alertTitle, reportText string) string {
 	return reportTitleLine(reportText)
 }
 
-// resolvedDisplayTitle formats a plain-English title for display or
-// notification, prefixing "Resolved: " for resolved-* severities unless the
-// title already starts with "Resolved".
+// resolvedDisplayTitle returns a clean plain-English title for display or
+// notification without adding a redundant "Resolved: " prefix, since the
+// severity label ("Cleared", "Resolved", "Resolved SOS") already states it.
 func resolvedDisplayTitle(severity, title string) string {
-	title = strings.TrimSpace(title)
-	if title == "" {
-		return ""
-	}
-	if !strings.HasPrefix(severity, "resolved-") {
-		return title
-	}
-	lower := strings.ToLower(title)
-	if strings.HasPrefix(lower, "resolved:") || strings.HasPrefix(lower, "resolved ") || lower == "resolved" {
-		return title
-	}
-	return "Resolved: " + title
+	return strings.TrimSpace(title)
 }
 
 // displayAlertTitle picks the plain-English title for an alert: the triage
-// agent's summary title when present, otherwise a humanized title for
-// non-system alerts, leaving system alerts and ordinary titles unchanged.
+// agent's summary title when present, the report's plain headline without the
+// "The AI triage agent reports: " prefix for triage reports, or a humanized
+// title for non-system alerts, leaving ordinary system alerts unchanged.
 func displayAlertTitle(e Alert, summary *triageSummary) string {
 	if summary != nil && summary.Title != "" {
 		return resolvedDisplayTitle(e.Severity, summary.Title)
+	}
+	if strings.HasPrefix(strings.TrimSpace(e.Title), "The AI triage agent reports: ") {
+		return plainTriageReportTitle(e.Title, e.Message)
 	}
 	if e.SourceID != systemAlertSourceID {
 		return humanizeAlertTitle(e.Title)
@@ -414,13 +407,20 @@ func isCheckSlugIdent(s string) bool {
 	return true
 }
 
-// applyPlainEnglishNotification rewrites a non-system notification's title to
-// lead with plain English: the triage agent's plain-English title for
-// resolved-warn / resolved-sos alerts when available (preserving a server
-// replacement's "Your site works again: ..." partner title), or a humanized
-// check title otherwise. When the title changes, the original raw title is
-// preserved at the bottom of the notification body.
+// applyPlainEnglishNotification rewrites a notification's title to lead with
+// plain English: stripping the verbose "The AI triage agent reports: " prefix
+// from triage reports so headlines fit on a phone screen, using the triage
+// agent's summary title for resolved alerts when available (preserving a
+// server replacement's partner title), or humanizing legacy check slugs. The
+// original raw title remains stored on the alert and visible in Technical
+// details on the alert page rather than cluttering the notification body.
 func applyPlainEnglishNotification(ctx context.Context, tx *sql.Tx, n *Notification) error {
+	if strings.HasPrefix(strings.TrimSpace(n.Title), "The AI triage agent reports: ") {
+		if plain := plainTriageReportTitle(n.Title, n.Message); plain != "" {
+			n.Title = plain
+		}
+		return nil
+	}
 	if n.AlertID == "" || n.Purpose == "system_notice" {
 		return nil
 	}
@@ -435,7 +435,8 @@ func applyPlainEnglishNotification(ctx context.Context, tx *sql.Tx, n *Notificat
 		e.IncidentID = n.IncidentID
 	}
 	newTitle := ""
-	if n.Severity == "resolved-warn" || (n.Severity == "resolved-sos" && !strings.HasPrefix(n.Title, "Your site works again: ")) {
+	isReplacementPartner := strings.HasPrefix(n.Title, "Your site works again: ") || strings.HasPrefix(n.Title, "Server replaced: ")
+	if n.Severity == "resolved-warn" || (n.Severity == "resolved-sos" && !isReplacementPartner) {
 		summary, err := triageSummaryForAlertTx(ctx, tx, e)
 		if err != nil {
 			return err
@@ -447,15 +448,8 @@ func applyPlainEnglishNotification(ctx context.Context, tx *sql.Tx, n *Notificat
 	if newTitle == "" {
 		newTitle = humanizeAlertTitle(n.Title)
 	}
-	if newTitle == "" || newTitle == n.Title {
-		return nil
+	if newTitle != "" {
+		n.Title = newTitle
 	}
-	rawLine := "Original alert: " + n.Title
-	if strings.TrimSpace(n.Message) == "" {
-		n.Message = rawLine
-	} else {
-		n.Message = strings.TrimRight(n.Message, "\n") + "\n\n" + rawLine
-	}
-	n.Title = newTitle
 	return nil
 }

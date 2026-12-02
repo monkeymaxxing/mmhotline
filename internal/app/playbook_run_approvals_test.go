@@ -24,9 +24,10 @@ import (
 const (
 	rebootPlaybook     = "one_time_playbooks/2026-11-03_reboot_app002.yml"
 	rebootPlaybookText = "# Reboot app002, whose kernel hangs.\nfleet_stages:\n  - id: reboot_app002\n    nodes: app002\n    node_tasks:\n      - reboot: {}\n"
-	// rebootApprovalTitle names the one server the reboot playbook changes.
-	rebootApprovalTitle = "Approval needed to run " + rebootPlaybook + " in the inventory “production”: it can change app002"
 )
+
+// rebootApprovalTitle names the one server the reboot playbook changes.
+var rebootApprovalTitle = "Approval needed to run " + playbookTitle(rebootPlaybook) + " in the inventory “production”: it can change app002"
 
 // miniRunMMX records only MMX calls; MMHotline owns fetching and locking.
 func miniRunMMX(records string) string {

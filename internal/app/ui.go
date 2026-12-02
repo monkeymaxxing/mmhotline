@@ -238,10 +238,10 @@ func readWaitingSOSBar(ctx context.Context, tx *sql.Tx, m Member, path string, z
 	return &waitingSOSBar{ID: i.ID, Title: humanizeAlertTitle(i.Title), Countdown: viewIncidentCountdown(step, m.ID, zone, now), More: waiting - 1}, nil
 }
 
-// teamTimeZone is the team's time zone, in which pages show times: the
-// time zone of its schedule (on_call_schedule.time_zone in the settings
-// file), or UTC while it has none. Notifications keep their own format
-// (displayTime), and the public status page stays in UTC.
+// teamTimeZone is the team's time zone, in which pages and notifications show
+// times: the time zone of its schedule (on_call_schedule.time_zone in the
+// settings file), or UTC while it has none. The public status page stays in
+// UTC.
 func teamTimeZone(ctx context.Context, tx *sql.Tx) (*time.Location, error) {
 	state, err := ReadSchedules(ctx, tx)
 	if err != nil {
@@ -253,6 +253,34 @@ func teamTimeZone(ctx context.Context, tx *sql.Tx) (*time.Location, error) {
 		}
 	}
 	return time.UTC, nil
+}
+
+// teamClockTime formats t in the team's time zone for notifications and system
+// alerts: "15:04 MST" when on the same local calendar day as ref, or
+// "2006-01-02 15:04 MST" otherwise.
+func teamClockTime(ctx context.Context, tx *sql.Tx, t, ref time.Time) string {
+	zone, err := teamTimeZone(ctx, tx)
+	if err != nil || zone == nil {
+		zone = time.UTC
+	}
+	return formatTeamTime(t, ref, zone)
+}
+
+func formatTeamTime(t, ref time.Time, zone *time.Location) string {
+	if t.IsZero() {
+		return "—"
+	}
+	if zone == nil {
+		zone = time.UTC
+	}
+	local := t.In(zone)
+	if !ref.IsZero() {
+		refLocal := ref.In(zone)
+		if local.Year() == refLocal.Year() && local.YearDay() == refLocal.YearDay() {
+			return local.Format("15:04 MST")
+		}
+	}
+	return local.Format("2006-01-02 15:04 MST")
 }
 
 // timeZoneLine names the time zone of a page's times, for its footer:
@@ -353,9 +381,9 @@ func severityLabel(value string) string {
 	case "sos":
 		return "SOS"
 	case "resolved-info":
-		return "Resolved info"
+		return "Cleared"
 	case "resolved-warn":
-		return "Resolved warning"
+		return "Resolved"
 	case "resolved-sos":
 		return "Resolved SOS"
 	}
@@ -372,8 +400,12 @@ func severityMeaning(value string) string {
 		return "needs attention, but nobody is woken"
 	case "sos":
 		return "an urgent problem: it wakes the person on call"
-	case "resolved-info", "resolved-warn", "resolved-sos":
-		return "the problem is over"
+	case "resolved-info":
+		return "for information only — cleared"
+	case "resolved-warn":
+		return "the warning is resolved"
+	case "resolved-sos":
+		return "the SOS problem is resolved"
 	}
 	return ""
 }

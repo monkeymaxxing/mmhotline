@@ -237,8 +237,8 @@ func TestSlackConnectsPersonalAndSharedConversations(t *testing.T) {
 		t.Fatal("connection did not queue a test")
 	}
 	shared := r.connect(t, "shared_channel", "U0001", "C0001")
-	// A person's own direct message leaves Info off; a shared channel gets every severity.
-	if shared.MemberID != "" || shared.Setting("slack_conversation_kind") != "channel" || strings.Join(shared.Subscriptions, ",") != "info,sos,warn" {
+	// Both personal direct messages and shared channels leave Info off by default.
+	if shared.MemberID != "" || shared.Setting("slack_conversation_kind") != "channel" || strings.Join(shared.Subscriptions, ",") != "sos,warn" {
 		t.Fatalf("shared method: %+v", shared)
 	}
 	// A fresh code for an existing conversation does not duplicate its contact method.

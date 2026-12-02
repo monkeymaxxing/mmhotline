@@ -550,9 +550,9 @@ func (r incidentReader) history(audit []IncidentAction, alerts []Alert, deliveri
 	}
 	alertTitle := func(action IncidentAction) string {
 		if e, ok := alertsByID[action.RelatedAlertID]; ok {
-			return e.Title + "."
+			return humanizeAlertTitle(e.Title) + "."
 		}
-		return action.Message
+		return humanizeAlertTitle(action.Message)
 	}
 	var events []incidentEvent
 	// firstRound is the line of each step's first round of waking, by the
@@ -623,9 +623,9 @@ func (r incidentReader) history(audit []IncidentAction, alerts []Alert, deliveri
 				event.Text = action.ActorName + " sent a resolve alert, which resolved the incident."
 			}
 		case "related_alert":
-			event.Tone, event.Text = "sos", "Another SOS about the incident arrived and woke nobody new: “"+strings.TrimPrefix(action.Message, "Related alert: ")+"”."
+			event.Tone, event.Text = "sos", "Another SOS about the incident arrived and woke nobody new: “"+humanizeAlertTitle(strings.TrimPrefix(action.Message, "Related alert: "))+"”."
 		case "related_alert_sent_to_claimer":
-			event.Tone, event.Text = "sos", "Another SOS about the incident arrived. MMHotline sent it to the person who claimed the incident: “"+strings.TrimPrefix(action.Message, "Related alert: ")+"”."
+			event.Tone, event.Text = "sos", "Another SOS about the incident arrived. MMHotline sent it to the person who claimed the incident: “"+humanizeAlertTitle(strings.TrimPrefix(action.Message, "Related alert: "))+"”."
 		case "triage_agent_report":
 			event.Tone, event.Text = "agent", "The triage agent reported: "+reportSummary(action.Message)
 		case "triage_agent_could_not_run", "playbook_run_refused_by_the_review_agent":
@@ -649,7 +649,7 @@ func (r incidentReader) history(audit []IncidentAction, alerts []Alert, deliveri
 			events[line].AlertID, events[line].AlertLabel = e.ID, "MMHotline's alert to the team"
 			continue
 		}
-		events = append(events, incidentEvent{At: e.ReceivedAt, Tone: severityTone(e.Severity), Text: severityLabel(e.Severity) + " about the incident: “" + e.Title + "”.", AlertID: e.ID})
+		events = append(events, incidentEvent{At: e.ReceivedAt, Tone: severityTone(e.Severity), Text: severityLabel(e.Severity) + " about the incident: “" + humanizeAlertTitle(e.Title) + "”.", AlertID: e.ID})
 	}
 	sort.SliceStable(events, func(a, b int) bool { return events[a].At.Before(events[b].At) })
 	return events

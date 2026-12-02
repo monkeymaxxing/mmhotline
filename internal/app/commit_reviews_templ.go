@@ -571,9 +571,9 @@ func commitReviewPageBody(frame pageFrame, data commitReviewPageData) templ.Comp
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var28 string
-				templ_7745c5c3_Var28, templ_7745c5c3_Err = templ.JoinStringErrs(review.TriageAgentReview.AlertSeverity)
+				templ_7745c5c3_Var28, templ_7745c5c3_Err = templ.JoinStringErrs(severityLabel(review.TriageAgentReview.AlertSeverity))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/app/commit_reviews.templ`, Line: 136, Col: 147}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/app/commit_reviews.templ`, Line: 136, Col: 162}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var28))
 				if templ_7745c5c3_Err != nil {

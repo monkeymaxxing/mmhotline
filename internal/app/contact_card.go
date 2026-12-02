@@ -148,7 +148,7 @@ func (a *App) AnnounceContactCardChange(ctx context.Context) error {
 			return err
 		}
 		link := strings.TrimRight(a.WebURL, "/") + "/contact-methods"
-		_, err = admitAlert(ctx, tx, "system", "system", "local:"+NewID(), "", GenericAlert{Severity: "info", Title: "MMHotline calls from new numbers: download its contact card again", Message: "MMHotline now calls from new numbers. Download the MMHotline contact card again and allow the MMHotline contact through Do Not Disturb, so SOS calls still wake you: " + link}, members, now)
+		_, err = admitAlert(ctx, tx, "system", "system", "local:"+NewID(), "", GenericAlert{Severity: "warn", Title: "MMHotline calls from new numbers: download its contact card again", Message: "MMHotline now calls from new numbers. Download the MMHotline contact card again and allow the MMHotline contact through Do Not Disturb, so SOS calls still wake you: " + link}, members, now)
 		return err
 	})
 }

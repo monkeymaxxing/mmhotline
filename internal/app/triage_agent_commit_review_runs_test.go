@@ -302,7 +302,7 @@ func TestNeedsAPersonSendsTheAgentsReportAsTheOneAlert(t *testing.T) {
 	if err != nil || review.TriageAgentReview == nil || !review.TriageAgentReview.NeedsAPerson() || review.TriageAgentReview.AlertSeverity != "sos" {
 		t.Fatalf("the agent's review: %+v %v", review.TriageAgentReview, err)
 	}
-	if page := rigPageText(t, r, "/approvals/commits/"+commit); !strings.Contains(page, "The triage agent decided that a person must review the commit, and sent its report at alert severity sos") {
+	if page := rigPageText(t, r, "/approvals/commits/"+commit); !strings.Contains(page, "The triage agent decided that a person must review the commit, and sent its report at alert severity SOS") {
 		t.Errorf("the commit's page lacks the agent's decision")
 	}
 	// Once the agent hands the commit to a person, it needs a person.
