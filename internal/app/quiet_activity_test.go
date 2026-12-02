@@ -244,8 +244,28 @@ func TestNonAdminPushoverCardHidesSudoCommand(t *testing.T) {
 	if strings.Contains(body, "sudo mmhotline incidents send-test-sos") {
 		t.Fatalf("non-admin contact-methods page leaked sudo command")
 	}
-	if !strings.Contains(body, "Ask an administrator to send a test SOS") {
-		t.Fatalf("non-admin contact-methods page missing member guidance")
+	if !strings.Contains(body, "Use Send test SOS below") || !strings.Contains(body, `action="/contact-methods/test-sos"`) {
+		t.Fatalf("non-admin contact-methods page missing self-service Send test SOS button")
+	}
+
+	// Self-service test SOS succeeds for the member's own Pushover card, and is
+	// refused when targeting another member's Pushover card.
+	other := memberFixture(t, a, "other@example.test")
+	if _, err := a.SaveContactMethod(ctx, other.Principal, ContactMethodInput{
+		ContactMethodType: "pushover_notification",
+		Fields:            map[string]string{"pushover_user_key": fakesendingservices.PushoverUserKey},
+		Subscriptions:     []string{"warn", "sos"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := a.SendTestSOS(ctx, member, member.SignInEmailAddress); err != nil {
+		t.Fatalf("member self-service SendTestSOS failed: %v", err)
+	}
+	if _, _, err := a.SendTestSOS(ctx, member, other.Principal.SignInEmailAddress); err == nil {
+		t.Fatalf("non-admin SendTestSOS for another member unexpectedly succeeded")
+	}
+	if _, _, err := a.SendTestSOS(ctx, member, ""); err == nil {
+		t.Fatalf("non-admin team-wide SendTestSOS unexpectedly succeeded")
 	}
 }
 

@@ -308,8 +308,15 @@ func (a *App) SendTestSOS(ctx context.Context, p Principal, signInEmailAddress s
 	var opened Incident
 	var person Member
 	err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
-		if _, err := RequireMember(ctx, tx, p, true); err != nil {
+		caller, err := RequireMember(ctx, tx, p, false)
+		if err != nil {
 			return err
+		}
+		if caller.Role != "admin" {
+			normalized, normErr := normalizeSignInEmailAddress(signInEmailAddress)
+			if signInEmailAddress == "" || normErr != nil || normalized != caller.SignInEmailAddress {
+				return fmt.Errorf("%w: only administrators can send a test SOS to another person or the whole team", ErrForbidden)
+			}
 		}
 		if signInEmailAddress == "" {
 			var only string

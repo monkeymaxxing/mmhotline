@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ func (a *App) RegisterContactMethodRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /contact-methods/save", a.saveContactMethodHTTP)
 	mux.HandleFunc("POST /contact-methods/remove", a.removeContactMethodHTTP)
 	mux.HandleFunc("POST /contact-methods/test", a.testContactMethodHTTP)
+	mux.HandleFunc("POST /contact-methods/test-sos", a.testSOSContactMethodHTTP)
 	mux.HandleFunc("GET /deliveries/{id}", a.deliveryPage)
 	mux.HandleFunc("POST /contact-methods/outgoing-webhook-signing-secrets", a.addWebhookSigningSecretHTTP)
 	mux.HandleFunc("POST /contact-methods/outgoing-webhook-signing-secrets/revoke", a.revokeWebhookSigningSecretHTTP)
@@ -216,6 +218,8 @@ func (a *App) renderContactMethodsPage(w http.ResponseWriter, r *http.Request, p
 		data.Notice = "Contact method saved."
 	case "test":
 		data.Notice = "Test delivery queued. The test delivery outcome appears below."
+	case "test_sos":
+		data.Notice = "Test SOS sent. Acknowledge it on your phone to confirm emergency alerts wake it."
 	case "removed":
 		data.Notice = "Contact method removed."
 	case "secret_revoked":
@@ -343,6 +347,40 @@ func (a *App) testContactMethodHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/contact-methods?done=test", http.StatusSeeOther)
+}
+func (a *App) testSOSContactMethodHTTP(w http.ResponseWriter, r *http.Request) {
+	p, ok := a.contactMethodMutation(w, r)
+	if !ok {
+		return
+	}
+	id := r.PostForm.Get("id")
+	var ownerEmail string
+	err := a.Store.WithTransaction(r.Context(), func(tx *sql.Tx) error {
+		caller, err := RequireMember(r.Context(), tx, p, false)
+		if err != nil {
+			return err
+		}
+		var memberID, kind string
+		err = tx.QueryRowContext(r.Context(), `SELECT member_id, contact_method_type FROM contact_methods WHERE id=?`, id).Scan(&memberID, &kind)
+		if err != nil {
+			return ErrNotFound
+		}
+		if kind != "pushover_notification" || memberID == "" {
+			return fmt.Errorf("%w: emergency test SOS is only for a personal Pushover notification", ErrInvalid)
+		}
+		if memberID != caller.ID && caller.Role != "admin" {
+			return ErrForbidden
+		}
+		return tx.QueryRowContext(r.Context(), `SELECT sign_in_email_address FROM members WHERE id=? AND removed_at IS NULL`, memberID).Scan(&ownerEmail)
+	})
+	if err == nil {
+		_, _, err = a.SendTestSOS(r.Context(), p, ownerEmail)
+	}
+	if err != nil {
+		a.renderContactMethods(w, r, p, errorStatus(err), publicError(err), nil, nil)
+		return
+	}
+	http.Redirect(w, r, "/contact-methods?done=test_sos", http.StatusSeeOther)
 }
 func (a *App) deliveryPage(w http.ResponseWriter, r *http.Request) {
 	p, ok := a.contactMethodPrincipal(w, r)

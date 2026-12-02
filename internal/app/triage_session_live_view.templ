@@ -134,81 +134,93 @@ templ triageSessionAlertIncident(alert TriageSessionPageAlert) {
 
 // triageSessionLiveView is the live view on the session's own page. The
 // incident page shows the session its own way (incidentTriageAgentPanel).
+// data-live lives on separate inner containers (status/header and run steps
+// inside the <details> fold) so expanding Run steps never pauses live updates.
 templ triageSessionLiveView(frame pageFrame, session TriageSessionLiveView, csrf string) {
-	<section id="triage-agent" data-live class="panel">
-		<div class="panel-head">
-			<h2>Triage agent</h2>
-			if session.Stoppable() {
-				<span class="tag work">
-					if session.Phase == "working" {
-						Working
-					} else {
-						Waiting
+	<section id="triage-agent" class="panel">
+		<div id="triage-agent-status" data-live>
+			<div class="panel-head">
+				<h2>Triage agent</h2>
+				if session.Stoppable() {
+					<span class="tag work">
+						if session.Phase == "working" {
+							Working
+						} else {
+							Waiting
+						}
+					</span>
+				} else if session.Ended.IsZero() {
+					<span class="tag work">
+						if session.Phase == "stopping" {
+							Stopping
+						} else {
+							Handing over
+						}
+					</span>
+				} else {
+					<span class="tag">Ended</span>
+				}
+			</div>
+			<div class="panel-body">
+				if session.Ended.IsZero() {
+					<p><strong>{ session.PhaseText }</strong></p>
+				}
+				<p class="faint small">Started { frame.Clock(session.Started) }, { frame.RelativeTime(session.Started) }.</p>
+				if session.TakenOverName != "" {
+					<p>{ session.TakenOverName } pressed Stop at { frame.Clock(session.TakenOverAt) }.</p>
+				}
+				if !session.Ended.IsZero() {
+					<p class="muted small">Ended { frame.Clock(session.Ended) }. { session.PageEndReason() }</p>
+				}
+				if session.Stoppable() {
+					<form method="post" action={ "/triage-sessions/" + session.SessionID + "/stop" }>
+						<input type="hidden" name="csrf" value={ csrf }/><button class="btn">{ session.StopButton() }</button>
+					</form>
+					<p class="small muted">Stop takes the session over from the triage agent after the current step and a hand-over report. An SOS waiting for the agent wakes the person on call at once.</p>
+				}
+				if run := session.Run; run != nil {
+					<p>{ run.Title }: <strong>{ run.StateLabel }</strong> <span class="faint small">
+						if !run.Ended.IsZero() {
+							· Started { frame.Clock(run.Started) } · Ended { frame.Clock(run.Ended) }
+						} else {
+							· Started { frame.Clock(run.Started) }
+						}
+					</span></p>
+					if run.FailureReason != "" {
+						<p class="form-error" role="alert">{ run.FailureReason }</p>
 					}
-				</span>
-			} else if session.Ended.IsZero() {
-				<span class="tag work">
-					if session.Phase == "stopping" {
-						Stopping
-					} else {
-						Handing over
+					if run.WaitingForSystemsRepository != "" {
+						<p>{ run.WaitingForSystemsRepository }</p>
 					}
-				</span>
-			} else {
-				<span class="tag">Ended</span>
-			}
+				} else {
+					<p class="faint small">No run yet.</p>
+				}
+			</div>
 		</div>
 		<div class="panel-body">
-			if session.Ended.IsZero() {
-				<p><strong>{ session.PhaseText }</strong></p>
-			}
-			<p class="faint small">Started { frame.Clock(session.Started) }, { frame.RelativeTime(session.Started) }.</p>
-			if session.TakenOverName != "" {
-				<p>{ session.TakenOverName } pressed Stop at { frame.Clock(session.TakenOverAt) }.</p>
-			}
-			if !session.Ended.IsZero() {
-				<p class="muted small">Ended { frame.Clock(session.Ended) }. { session.PageEndReason() }</p>
-			}
-			if session.Stoppable() {
-				<form method="post" action={ "/triage-sessions/" + session.SessionID + "/stop" }>
-					<input type="hidden" name="csrf" value={ csrf }/><button class="btn">{ session.StopButton() }</button>
-				</form>
-				<p class="small muted">Stop takes the session over from the triage agent after the current step and a hand-over report. An SOS waiting for the agent wakes the person on call at once.</p>
-			}
-			if run := session.Run; run != nil {
-				<p>{ run.Title }: <strong>{ run.StateLabel }</strong> <span class="faint small">
-					if !run.Ended.IsZero() {
-						· Started { frame.Clock(run.Started) } · Ended { frame.Clock(run.Ended) }
+			<details class="fold" open?={ session.Ended.IsZero() }>
+				<summary>Run steps</summary>
+				<div id="triage-session-steps" data-live>
+					if run := session.Run; run != nil {
+						if run.EarlierSteps > 0 {
+							<p class="faint small">{ run.EarlierSteps } earlier steps are not shown.</p>
+						}
+						<ol class="triage-steps">
+							for _, step := range run.Steps {
+								<li>
+									<p class="faint small">{ frame.Clock(step.OccurredAt) } · { step.PageKind() }</p>
+									<pre>{ step.Text }</pre>
+								</li>
+							}
+							if len(run.Steps) == 0 {
+								<li>No steps yet.</li>
+							}
+						</ol>
 					} else {
-						· Started { frame.Clock(run.Started) }
+						<p class="faint small">No steps yet.</p>
 					}
-				</span></p>
-				if run.FailureReason != "" {
-					<p class="form-error" role="alert">{ run.FailureReason }</p>
-				}
-				if run.WaitingForSystemsRepository != "" {
-					<p>{ run.WaitingForSystemsRepository }</p>
-				}
-				<details class="fold">
-					<summary>Run steps</summary>
-					if run.EarlierSteps > 0 {
-						<p class="faint small">{ run.EarlierSteps } earlier steps are not shown.</p>
-					}
-					<ol class="triage-steps">
-						for _, step := range run.Steps {
-							<li>
-								<p class="faint small">{ frame.Clock(step.OccurredAt) } · { step.PageKind() }</p>
-								<pre>{ step.Text }</pre>
-							</li>
-						}
-						if len(run.Steps) == 0 {
-							<li>No steps yet.</li>
-						}
-					</ol>
-				</details>
-			} else {
-				<p class="faint small">No run yet.</p>
-			}
+				</div>
+			</details>
 			<details class="fold">
 				<summary>Session details</summary>
 				<p class="small muted">A triage session groups the warning and SOS alerts that arrive while the agent works on a problem. The session ends when all its SOS incidents are resolved, no playbook run waits or runs, and no alert arrived for 30 minutes, or after a person stops the agent.</p>

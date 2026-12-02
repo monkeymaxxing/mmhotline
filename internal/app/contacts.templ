@@ -105,8 +105,10 @@ templ contactMethodEmergencyTest(frame pageFrame, method contactMethodView) {
 		if method.EmergencyTestAcknowledgedAt.IsZero() {
 			if method.ViewerIsAdmin {
 				<p class="small contact-problem">{ emergencyTestNotAcknowledgedBefore }<code>{ method.EmergencyTestCommand() }</code>{ emergencyTestNotAcknowledgedAfter }</p>
+			} else if method.CanEdit {
+				<p class="small contact-problem">This phone has not confirmed an emergency test yet. Use Send test SOS below to confirm Pushover wakes this phone.</p>
 			} else {
-				<p class="small contact-problem">This phone has not confirmed an emergency test yet. Ask an administrator to send a test SOS so you know Pushover wakes this phone.</p>
+				<p class="small contact-problem">This phone has not confirmed an emergency test yet.</p>
 			}
 		} else {
 			<p class="small muted">Emergency test: acknowledged at { frame.Clock(method.EmergencyTestAcknowledgedAt) }.</p>
@@ -185,16 +187,41 @@ templ contactMethodPanel(frame pageFrame, method contactMethodView) {
 					<form method="post" action="/contact-methods/test">
 						<input type="hidden" name="csrf" value={ method.CSRF }/><input type="hidden" name="id" value={ method.ID }/><button class="btn">Send test</button>
 					</form>
-					<form method="post" action="/contact-methods/remove">
-						<input type="hidden" name="csrf" value={ method.CSRF }/><input type="hidden" name="id" value={ method.ID }/><input type="hidden" name="revision" value={ strconv.FormatInt(method.Revision, 10) }/><button class="btn quiet">Remove</button>
-					</form>
 				</div>
+				if method.ContactMethodType == "pushover_notification" && !method.Shared {
+					<details class="fold">
+						<summary>Send test SOS</summary>
+						<form class="stack" method="post" action="/contact-methods/test-sos">
+							<input type="hidden" name="csrf" value={ method.CSRF }/><input type="hidden" name="id" value={ method.ID }/>
+							<p class="small muted">Sends an emergency Pushover alert to this phone that rings until acknowledged, without alerting anyone else.</p>
+							<div><button class="btn">Send test SOS</button></div>
+						</form>
+					</details>
+				}
+				<details class="fold">
+					<summary>Remove</summary>
+					<form class="stack" method="post" action="/contact-methods/remove">
+						<input type="hidden" name="csrf" value={ method.CSRF }/><input type="hidden" name="id" value={ method.ID }/><input type="hidden" name="revision" value={ strconv.FormatInt(method.Revision, 10) }/>
+						<p class="small muted">Removes this contact method immediately.</p>
+						<div><button class="btn quiet">Remove { method.CardTitleInSentence }</button></div>
+					</form>
+				</details>
 				if len(method.SigningSecretIDs) > 0 {
 					@contactMethodSigningSecrets(method)
 				}
 			} else if method.Shared {
 				<p class="faint small">Only administrators can edit shared contact methods.</p>
 			} else {
+				if method.ViewerIsAdmin && method.ContactMethodType == "pushover_notification" {
+					<details class="fold">
+						<summary>Send test SOS</summary>
+						<form class="stack" method="post" action="/contact-methods/test-sos">
+							<input type="hidden" name="csrf" value={ method.CSRF }/><input type="hidden" name="id" value={ method.ID }/>
+							<p class="small muted">Sends an emergency Pushover alert to this phone that rings until acknowledged, without alerting anyone else.</p>
+							<div><button class="btn">Send test SOS</button></div>
+						</form>
+					</details>
+				}
 				<p class="faint small">Only { method.OwnerName } can edit this personal contact method.</p>
 			}
 		</div>
