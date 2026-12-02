@@ -312,7 +312,7 @@ func (a *App) SendTestSOS(ctx context.Context, p Principal, signInEmailAddress s
 		if err != nil {
 			return err
 		}
-		if caller.Role != "admin" {
+		if caller.Role != RoleAdministrator {
 			normalized, normErr := normalizeSignInEmailAddress(signInEmailAddress)
 			if signInEmailAddress == "" || normErr != nil || normalized != caller.SignInEmailAddress {
 				return fmt.Errorf("%w: only administrators can send a test SOS to another person or the whole team", ErrForbidden)
