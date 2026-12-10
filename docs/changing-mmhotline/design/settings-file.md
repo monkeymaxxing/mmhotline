@@ -556,7 +556,7 @@ With `every_commit_on_origin`, these keys are refused. Without
 lock-out removes one section only. The agent's key is one OpenSSH public
 key line, such as the public `.pub` file of the SSH key that signs the
 triage agent's commits. The trusted keys are a list of such lines, the
-keys of the team's people and machines, such as each person's desk and
+keys of the team's people and machines, such as each person's key server and
 util01. As in OpenSSH, everything
 after the key is the key's comment, which is optional and may hold any text.
 The static check requires a known key type, base64 that decodes to a whole

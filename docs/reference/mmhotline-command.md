@@ -126,7 +126,7 @@ mmhotline version
 ```
 
 ```text
-mmhotline 0.8.1 (COMMIT, linux/amd64, modified=false)
+mmhotline 0.1.0 (COMMIT, linux/amd64, modified=false)
 ```
 
 - `COMMIT` stands for the full hash of the commit the program was built

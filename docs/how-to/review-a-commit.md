@@ -76,7 +76,7 @@ explains the check.
    systems_repository_commits:
      trusted_commits: signed_by_a_trusted_key_or_reviewed
      trusted_commit_signing_public_keys:
-       - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKkV3VQGyLmAYtl/HR7x93Qw22ugM6k9OhTepuWlHFPr Barbara's desk"
+       - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKkV3VQGyLmAYtl/HR7x93Qw22ugM6k9OhTepuWlHFPr Barbara's key server"
        - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPY0ynRIHnG58nyyazSZJWIqQ0zGxWHo5AF4GMnzX3fM util01"
      commits_without_a_trusted_signature_are_approved_by: a_person_or_the_triage_agent
      paths_only_a_person_may_approve:
@@ -93,7 +93,7 @@ explains the check.
      allows.
 
    - `trusted_commit_signing_public_keys`: one public key line for each
-     person's desk and each machine that commits. When MMHotline's copy
+     person's key server and each machine that commits. When MMHotline's copy
      signs its own merges, list that key too. Never list the triage
      agent's key here.
    - `commits_without_a_trusted_signature_are_approved_by`:
@@ -148,7 +148,7 @@ The first check reads the whole history against today's keys. A system
 that already runs has commits from a person who left, or early unsigned
 commits, and all of them would wait. Vouch for that history once, with a
 commit of `origin`'s branch, such as the one a person's own run from a
-desk just brought:
+key server just brought:
 
 ```sh
 sudo mmhotline commit-reviews trust-through --commit-id 542076eb7fada68b9ab0785ad3adb41f20d98fde

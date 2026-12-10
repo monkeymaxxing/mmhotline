@@ -12,7 +12,7 @@ import (
 // The triage agent's weekly numbers: what its runs did and used, how often
 // the run limit was reached, and what happened to the warnings held for
 // it. `mmhotline triage-agent usage --since TIME` prints them for people
-// and the desk, and the software review's prompt carries the last 7 days'
+// and the key server, and the software review's prompt carries the last 7 days'
 // (docs/changing-mmhotline/design/triage-agent.md#the-run-limits-numbers).
 // They are read from the records themselves: the runs, MMHotline's own
 // warnings that the limit was reached, the passed-over marks on alerts,

@@ -236,7 +236,7 @@ in your own.
 
 4. **Check the settings file.**
 
-   RUN THIS IN THE UNPACKED FOLDER, `~/mmhotline-0.9.0/mmhotline-0.9.0-linux-*/`. IF YOU ARE ELSEWHERE, `./mmhotline` IS NOT FOUND.
+   RUN THIS IN THE UNPACKED FOLDER, `~/mmhotline-0.1.0/mmhotline-0.1.0-linux-*/`. IF YOU ARE ELSEWHERE, `./mmhotline` IS NOT FOUND.
 
    ```sh
    sudo ./mmhotline settings check --settings-file /etc/mmhotline/mmhotline_settings.yml
@@ -268,7 +268,7 @@ in your own.
    `Next:` line when `web_url` starts with `https://` (with
    `http://localhost:8480`, nothing follows), and
    `mmhotline version` prints the release, such as
-   `mmhotline 0.9.0 (COMMIT, linux/amd64, modified=false)`, with the
+   `mmhotline 0.1.0 (COMMIT, linux/amd64, modified=false)`, with the
    release's full commit hash in place of `COMMIT`.
 
    The install copied the program to `/usr/local/bin/mmhotline` and

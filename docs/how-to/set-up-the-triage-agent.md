@@ -486,7 +486,7 @@ has the inventory address `203.0.113.11` and the private address
    systems_repository_commits:
      trusted_commits: signed_by_a_trusted_key_or_reviewed
      trusted_commit_signing_public_keys: # Your team's signing keys.
-       - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKkV3VQGyLmAYtl/HR7x93Qw22ugM6k9OhTepuWlHFPr Barbara's desk"
+       - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKkV3VQGyLmAYtl/HR7x93Qw22ugM6k9OhTepuWlHFPr Barbara's key server"
        - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPY0ynRIHnG58nyyazSZJWIqQ0zGxWHo5AF4GMnzX3fM util01"
      commits_without_a_trusted_signature_are_approved_by: a_person_or_the_triage_agent
      paths_only_a_person_may_approve:

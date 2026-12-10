@@ -97,7 +97,7 @@ const MaximumCommitReviewDiffBytes = 128 << 10
 
 // CommitSigningKeys are the public keys the check trusts, each one OpenSSH
 // public key line: Trusted for the team's people and machines, such as each
-// person's desk and util01, and TriageAgent for the triage agent, whose
+// person's key server and util01, and TriageAgent for the triage agent, whose
 // commits may change only its own folders.
 // TriageAgent is empty for a team without the triage agent: no commit is
 // then the triage agent's.

@@ -282,7 +282,7 @@ services_whose_changes_a_person_must_approve: []
 2. **Add the `mmhotline` destination in MMWatchdog** with the alert intake
    address, the alert source ID, and the secret file, then validate and
    reload MMWatchdog, as
-   [MMWatchdog's MMHotline destination](https://github.com/monkeymaxxing/mmwatchdog/blob/main/docs/modules/mmhotline.md#set-up)
+   [MMWatchdog's MMHotline destination](https://github.com/monkeymaxxing/mmwatchdog/blob/main/docs/reference/modules/mmhotline.md#set-up)
    says. Set MMWatchdog's `mmhotline_signing_secret_file` to the file from
    step 2 of Connect a tool. MMWatchdog reads the secret there, trimmed.
    MMWatchdog then sends its alerts

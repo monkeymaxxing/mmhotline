@@ -502,7 +502,7 @@ unlisted JSON field.
 | `nodes[].last_report_received_at` | The time in a silent server's line |
 | `nodes[].silence_alert_severity`, `nodes[].report.alert_severity_when_this_node_goes_silent` | The severity (`sos`, `warn`, `info`) of a silent server when `state` is `silent`; missing defaults to `sos` |
 | `nodes[].report.summary.attention[]` | Each check that needs attention: `check`, `what_is_checked` (plain-English check label, when present), `finding` (a failed unit or CVE, when present), `state`, `alert_severity` (`sos`, `warn`, `info`; missing defaults to `sos`), `since`, and `message` |
-| `set_aside_finding_count`, `nodes_with_set_aside_findings` | The set-aside line, when the count is above 0; missing (MMWatchdog before 0.2.0) shows none |
+| `set_aside_finding_count`, `nodes_with_set_aside_findings` | The set-aside line, when the count is above 0; missing shows none |
 
 The command's exit status is ignored: a fleet view exits nonzero while a
 server fails, and still prints the whole view. Output that is empty, not

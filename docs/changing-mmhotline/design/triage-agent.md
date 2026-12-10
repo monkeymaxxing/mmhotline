@@ -837,7 +837,7 @@ are fine, and so is a file the agent added earlier in the same run.
 Reason: inside MMHotline, an edited playbook is already safe, because a run
 happens only at the commit MMHotline judged, and any change makes an
 approval stale. But a person who read a playbook may later run it by hand
-with `mmx run` from a desk, and must run what the person read. A file the
+with `mmx run` from a key server, and must run what the person read. A file the
 agent wrote and a person then changed counts as the person's.
 
 MMHotline judges each commit of the agent's against each of its parents.
@@ -903,7 +903,7 @@ systems repository, and for the
 commit since the last checked commit gets one of three answers:
 
 - **A good signature by a trusted key passes.** The trusted keys are those of
-  the team's people and machines, such as each person's desk and util01.
+  the team's people and machines, such as each person's key server and util01.
 - **A good signature by the triage agent's key passes when the push
   filter's rules allow every change**: only `one_time_playbooks/` and
   `triage_agent_notes/`, regular files, and no `..` or `.git` path part.
@@ -927,7 +927,7 @@ agent.
 
 The three workflows:
 
-- **Normal work.** Each person's desk and util01 sign their commits with
+- **Normal work.** Each person's key server and util01 sign their commits with
   keys in the trusted list. Every commit passes and nothing changes.
 - **A legitimate unsigned commit**, such as one made with the merge button
   of the Git host's web page. With `a_person_or_the_triage_agent`, the
@@ -1086,7 +1086,7 @@ on util01 marked every commit through abc1234 trusted", and moves the
 checkout forward. A commit at or before the checkpoint changes nothing.
 
 A person's explicit act is the root of trust, as the Stack's rule that a
-person's own run from a desk vouches for the commit it brought. A setting in
+person's own run from a key server vouches for the commit it brought. A setting in
 the systems repository, such as a commit to start from, could be moved by
 the very commit it is meant to judge, and the info alert makes the bulk
 trust visible to the team.
@@ -4358,7 +4358,7 @@ must never let a fix run without a person, and none gets a silent default.
 
 Some ordinary playbooks of the systems repository call scripts through
 `shell` tasks, such as a playbook that replaces a failed server through the
-provider's script, `every_server`, which every desk runs all the time, or a
+provider's script, `every_server`, which every key server runs all the time, or a
 playbook that reboots the servers after updates. MMHotline cannot recognize a
 `shell` task, so every such playbook is an Unrecognized task and, with the
 recommended preset, always waits for a person. The team can list such a

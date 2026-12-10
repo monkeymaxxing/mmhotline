@@ -10,7 +10,7 @@ MMHotline contacts the backup, and then everyone else who is available.
 > [!NOTE]
 > **This is an alpha version.** MMHotline has woken us for real test alarms many times. Before you rely on it to wake you, run its test alarm and see it reach your phone. Settings may still change between versions. If anything confuses you or breaks, please tell us: [how to report it](CONTRIBUTING.md). Thanks!
 
-Your coding agent, such as [Claude](https://claude.com/claude-code) or [Codex](https://openai.com/codex/), can write the settings
+Your coding agent, such as [Claude](https://claude.com/claude-code), [Codex](https://openai.com/codex/), [Gemini](https://geminicli.com/), or [Grok](https://x.ai/), can write the settings
 file and run the commands, or you can do both yourself. You don't need to
 have used on-call software before.
 
@@ -503,9 +503,9 @@ On the server:
    sudo ./mmhotline install
    ```
 
-   RUN BOTH FROM THE UNPACKED FOLDER, `~/mmhotline-0.9.0/mmhotline-0.9.0-linux-*/`.
+   RUN BOTH FROM THE UNPACKED FOLDER, `~/mmhotline-0.1.0/mmhotline-0.1.0-linux-*/`.
 
-   After the install, you can delete the `~/mmhotline-0.9.0` folder.
+   After the install, you can delete the `~/mmhotline-0.1.0` folder.
 
    **Upgrade.** Paste the download block again with the new version, and
    run `sudo ./mmhotline install` from the new folder. An upgrade keeps the

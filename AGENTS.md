@@ -95,7 +95,7 @@ Use the people design's
   as the `mmhotline` user under MMHotline's service restrictions.
   `mmx` receives an environment of only `HOME` and `PATH`.
   MMX runs, and the triage agent's copy holds, only commits signed by a key
-  the team trusts (for example a person's desk, or util01's own signed
+  the team trusts (for example a person's key server, or util01's own signed
   commits pushed from a separate clone), the agent's own commits within
   `one_time_playbooks/` and `triage_agent_notes/`, and commits a person
   reviewed or, when the settings allow, the triage agent approved ([the commit check](docs/changing-mmhotline/design/triage-agent.md#checking-commits-before-mmx-and-triage-agent-runs)).
