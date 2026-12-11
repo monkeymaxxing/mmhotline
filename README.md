@@ -1,3 +1,5 @@
+<p><img src="docs/assets/logo.png" alt="" width="112"></p>
+
 # MMHotline
 
 **Agent-first on-call alerting, maxxed for monkey/human understanding.**
