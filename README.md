@@ -286,6 +286,19 @@ MMHotline can publish an optional status page for your customers. Cloudflare
 serves the page from a storage bucket ([Cloudflare R2](https://www.cloudflare.com/developer-platform/products/r2/)) in your own Cloudflare
 account, so the page stays up when your servers are down.
 
+### A quiet weekly check-in
+
+A quiet system is easy to forget until something goes wrong. The optional
+`weekly_report` section in the settings file sends one calm weekly wrap-up on
+the day and time you pick, through whichever non-voice contact methods each
+person chooses (Pushover silently with no sound, email, Slack, Telegram, or an
+outgoing webhook; never phone calls). MMHotline gathers verified facts about
+server health, scheduled checks such as database restore drills, the last seven
+days of alerts, and anything waiting on a person, then asks the triage agent to
+write a plain-English brief with clear next steps (falling back to MMHotline's
+facts summary if the agent is unavailable or turned off for weekly reports).
+Every report and its underlying facts are kept at `/weekly-reports`.
+
 ### Ruthlessly simple
 
 MMHotline is one program and one SQLite database file on one server. It
