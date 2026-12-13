@@ -125,7 +125,7 @@ mmhotline version
 ```
 
 ```text
-mmhotline 0.1.0 (COMMIT, linux/amd64, modified=false)
+mmhotline 0.3.0 (COMMIT, linux/amd64, modified=false)
 ```
 
 - `COMMIT` stands for the full hash of the commit the program was built
@@ -420,14 +420,15 @@ before the schedule that names them:
 19. `triage_agent.sos_waits_for_a_server_replacement_minutes`
 20. `triage_agent.software_review_interval_hours`
 21. `mmhotline_down_alarm.wake_the_person_on_call_after_minutes_without_a_check_in, mmhotline_down_alarm.wake_the_backup_after_minutes_without_a_check_in`
-22. `review_agent`
-23. `sending_services.pushover`
-24. `sending_services.twilio`
-25. `sending_services.telegram`
-26. `sending_services.slack`
-27. `sending_services.mail_server`
-28. `mmhotline_down_alarm`
-29. `status_page`
+22. `weekly_report`
+23. `review_agent, review_webhook`
+24. `sending_services.pushover`
+25. `sending_services.twilio`
+26. `sending_services.telegram`
+27. `sending_services.slack`
+28. `sending_services.mail_server`
+29. `mmhotline_down_alarm`
+30. `status_page`
 
 Each line ends in one of these. Text output counts the parts that did
 not change on one last line, such as `12 parts unchanged.`, and prints a
@@ -475,8 +476,8 @@ Other notes the parts print:
 
 | Part | Outside test |
 | --- | --- |
-| `triage_agent.coding_agent, ...` (part 11) | One test prompt, run with the file's coding agent, credential, model, and reasoning effort. It must answer `MMHotline triage agent test passed`. The server ends the test after 5 minutes |
-| `review_agent` | The same, with the review agent's setup, in a run like a review's. It must answer `MMHotline review agent test passed` |
+| `triage_agent.coding_agent, ...` (part 12) | One test prompt, run with the file's coding agent, credential, model, and reasoning effort. It must answer `MMHotline triage agent test passed`. The server ends the test after 5 minutes |
+| `review_agent, review_webhook` | One test prompt using `review_agent` (must answer `MMHotline review agent test passed`), or `POST {"kind":"setup_test"}` expecting `HTTP 200` and `{"ok":true}` for `review_webhook` |
 | `sending_services.pushover` | Pushover's limits endpoint |
 | `sending_services.twilio` | Twilio's check of the calling number in the account |
 | `sending_services.telegram` | Telegram's `getMe`. MMHotline then starts polling: it keeps asking Telegram for updates |
@@ -550,6 +551,7 @@ Only the secret keys are accepted:
 
 - `triage_agent.credential`
 - `review_agent.credential`
+- `review_webhook.bearer_token`
 - `alert_sources[ID].signing_secrets`
 - `sending_services.pushover.application_token`
 - `sending_services.twilio.api_key_secret`
