@@ -40,6 +40,7 @@ var commandActions = map[string][]string{
 	"approval-requests": {"list", "show"},
 	// check, trust-through, and mark-reviewed act; list and show only read.
 	"commit-reviews": {"check", "trust-through", "mark-reviewed", "list", "show"},
+	"weekly-report":  {"record", "remove-check", "preview", "send-now"},
 }
 
 func runManagementCommand(group string, args []string) error {
@@ -101,6 +102,8 @@ func runManagementCommand(group string, args []string) error {
 		validate = approvalRequestsFlags(flags, action, &request.ApprovalRequests)
 	case "commit-reviews":
 		validate = commitReviewsFlags(flags, action, &request.CommitReviews)
+	case "weekly-report":
+		validate = weeklyReportFlags(flags, action, &request.WeeklyReport)
 	case "contact-methods":
 		in := &request.ContactMethods
 		if action == "list" || action == "add" {
@@ -133,6 +136,14 @@ func runManagementCommand(group string, args []string) error {
 			})
 		}
 		if action == "add" || action == "change" {
+			flags.Func("receive-weekly-report", "true or false", func(value string) error {
+				if value != "true" && value != "false" {
+					return errors.New("use true or false")
+				}
+				parsed, _ := strconv.ParseBool(value)
+				in.ReceiveWeeklyReport = &parsed
+				return nil
+			})
 			usage := "comma-separated sos,warn,info; empty means no alerts; left out, the contact method keeps its alerts"
 			if action == "add" {
 				usage = "comma-separated sos,warn,info; empty means no alerts; left out: sos,warn for a person's own contact method, sos,warn,info for one shared with the team or an outgoing webhook, and sos for an automated voice call"

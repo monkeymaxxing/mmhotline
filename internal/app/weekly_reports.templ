@@ -1,0 +1,98 @@
+package app
+
+import "strconv"
+
+templ weeklyReportsListBody(frame pageFrame, data weeklyReportsListPageData) {
+	<div class="stack">
+		<section class="panel">
+			<div class="panel-head">
+				<h2>Schedule</h2>
+			</div>
+			<div class="panel-body">
+				if data.Schedule != nil {
+					<p>{ data.Schedule.Description(data.Zone) }.</p>
+					<p class="small muted">Delivered to each contact method with Weekly report turned on under <a href="/contact-methods">Contact methods</a>.</p>
+				} else {
+					<p class="muted">Scheduled weekly reports are off. Add a <code>weekly_report</code> section to the settings file to turn them on.</p>
+				}
+			</div>
+		</section>
+		if len(data.Checks) > 0 {
+			<section class="panel">
+				<div class="panel-head">
+					<h2>Recorded scheduled checks</h2>
+				</div>
+				<div class="panel-body">
+					<ul class="contact-notifications">
+						for _, check := range data.Checks {
+							<li>
+								<div class="row spread">
+									<div class="row">
+										if check.Overdue {
+											<span class="tag warn">Overdue</span>
+										} else if check.Status == "failed" {
+											<span class="tag sos">Failed</span>
+										} else if check.Status == "warn" {
+											<span class="tag warn">Warning</span>
+										} else {
+											<span class="tag">{ check.Status }</span>
+										}
+										<strong>{ check.Label }</strong>
+									</div>
+									<time class="faint small">{ frame.Clock(check.RecordedAt) }, { frame.RelativeTime(check.RecordedAt) }</time>
+								</div>
+								<p class="small">{ check.Summary }</p>
+							</li>
+						}
+					</ul>
+				</div>
+			</section>
+		}
+		<section class="panel">
+			<div class="panel-head">
+				<h2>Recent weekly reports</h2>
+			</div>
+			<div class="panel-body">
+				if len(data.Reports) == 0 {
+					<p class="muted small">No weekly reports have been generated yet.</p>
+				} else {
+					<ul class="contact-notifications">
+						for _, report := range data.Reports {
+							<li>
+								<div class="row spread">
+									<a href={ "/weekly-reports/" + report.ID }><strong>{ report.Title }</strong></a>
+									<time class="faint small">{ frame.Clock(report.CreatedAt) }, { frame.RelativeTime(report.CreatedAt) }</time>
+								</div>
+								<p class="small faint">Triggered by { report.TriggeredBy }</p>
+							</li>
+						}
+					</ul>
+				}
+			</div>
+		</section>
+	</div>
+}
+
+templ weeklyReportDetailBody(frame pageFrame, data weeklyReportDetailPageData) {
+	<div class="stack">
+		<p class="crumbs"><a href="/weekly-reports">All weekly reports</a></p>
+		<section class="panel">
+			<div class="panel-head">
+				<h2>Summary</h2>
+				<span class="faint small">{ frame.Clock(data.Report.CreatedAt) }</span>
+			</div>
+			<div class="panel-body">
+				<p class="small muted">Covers { frame.Clock(data.Report.PeriodStart) } to { frame.Clock(data.Report.PeriodEnd) }. Triggered by { data.Report.TriggeredBy }.</p>
+				<pre class="contact-message">{ data.Report.FullText }</pre>
+			</div>
+		</section>
+		<section class="panel">
+			<div class="panel-head">
+				<h2>Deliveries ({ strconv.Itoa(len(data.Deliveries)) })</h2>
+			</div>
+			<div class="panel-body">
+				@contactMethodNotifications(frame, data.Deliveries)
+			</div>
+		</section>
+	</div>
+}

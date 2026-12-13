@@ -42,6 +42,9 @@ templ contactMethodSubscriptionFields(method contactMethodView) {
 			<p class="faint small">Leave Info off to stay quiet — Info alerts are still saved in <a href="/alerts?view=activity">Alerts &amp; Activity</a>.</p>
 		}
 	</div>
+	if !method.Facts.SOSOnly {
+		<label class="field"><span><input type="checkbox" name="receive_weekly_report" value="true" if method.ReceiveWeeklyReport { checked }/> Weekly report</span></label>
+	}
 	if method.Facts.WakesPeople {
 		@contactMethodSendWhileUnavailableOption(method)
 		<p class="faint small">Team mute always stops this contact method.</p>
@@ -248,6 +251,8 @@ templ contactMethodNotifications(frame pageFrame, deliveries []deliveryPageView)
 							<a href={ "/incidents/" + delivery.IncidentID }>@withBreaksAfterSeparators(humanizeAlertTitle(delivery.Title))</a>
 						} else if delivery.AlertID != "" {
 							<a href={ "/alerts/" + delivery.AlertID }>@withBreaksAfterSeparators(humanizeAlertTitle(delivery.Title))</a>
+						} else if delivery.WeeklyReportID != "" {
+							<a href={ "/weekly-reports/" + delivery.WeeklyReportID }>@withBreaksAfterSeparators(delivery.Title)</a>
 						} else {
 							@withBreaksAfterSeparators(humanizeAlertTitle(delivery.Title))
 						}
@@ -495,6 +500,8 @@ templ deliveryPageBody(frame pageFrame, data deliveryPageData) {
 					<p><a href={ "/incidents/" + data.Delivery.IncidentID }>Back to the incident</a></p>
 				} else if data.Delivery.AlertID != "" {
 					<p><a href={ "/alerts/" + data.Delivery.AlertID }>Open the alert</a></p>
+				} else if data.Delivery.WeeklyReportID != "" {
+					<p><a href={ "/weekly-reports/" + data.Delivery.WeeklyReportID }>Open the weekly report</a></p>
 				}
 				<dl class="kv">
 					<dt>Purpose</dt>

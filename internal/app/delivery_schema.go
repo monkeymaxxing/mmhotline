@@ -10,6 +10,7 @@ CREATE TABLE contact_methods (
  sent_to TEXT NOT NULL,
  revision INTEGER NOT NULL,
  send_while_unavailable_or_muted INTEGER NOT NULL,
+ receive_weekly_report INTEGER NOT NULL DEFAULT 0,
  failures_in_a_row INTEGER NOT NULL DEFAULT 0,
  failing_since INTEGER NOT NULL DEFAULT 0,
  deleted INTEGER NOT NULL DEFAULT 0
@@ -54,6 +55,7 @@ CREATE TABLE deliveries (
  sent_from TEXT NOT NULL DEFAULT '',
  public_url TEXT NOT NULL DEFAULT '',
  call_result TEXT NOT NULL DEFAULT '',
+ weekly_report_id TEXT NOT NULL DEFAULT '',
  UNIQUE(notification_key,contact_method_id)
 );
 CREATE INDEX delivery_ready ON deliveries(contact_method_type,state,next_attempt);

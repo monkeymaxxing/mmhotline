@@ -14,8 +14,7 @@ people start with.
 Every command of these groups takes the common flags: `people`,
 `sending-services`, `triage-agent`, `review-agent`, `agent-playbook-rules`,
 `contact-methods`, `alert-sources`, `schedules`, `status-page`,
-`down-alarm`, `incidents`, `alerts`, `triage-sessions`,
-`approval-requests`, and `commit-reviews`. `settings apply` and
+`down-alarm`, `incidents`, `alerts`, `triage-sessions`, `approval-requests`, `commit-reviews`, and `weekly-report`. `settings apply` and
 `settings show` take them too. The exceptions are named in their entries:
 `status-page set-up` and `triage-agent check-preparation` take only
 `--json` and `--help`, and the commands
@@ -3065,3 +3064,28 @@ diff --git a/playbooks/check_disk.yml b/playbooks/check_disk.yml
 | `triage_agent_review.report` | The agent's whole report |
 | `review_url` | The commit's page under Approvals |
 | `diff`, `diff_truncated` | `show` and `mark-reviewed` only: the diff against each parent, cut after 128 KiB with `diff_truncated` `true` |
+
+## mmhotline weekly-report
+
+Records scheduled job outcomes for the weekly summary, previews the summary, or
+sends one right away.
+
+```sh
+sudo mmhotline weekly-report record --check-id restore_drill --label "Restore drill" --status ok --summary "Passed in 2m 18s, at most 14s writes" --expected-every-days 8
+printf '%s\n' '{"check_id":"restore_drill","label":"Restore drill","status":"ok","summary":"Passed in 2m 18s"}' | sudo mmhotline weekly-report record --stdin
+sudo mmhotline weekly-report remove-check --check-id restore_drill
+sudo mmhotline weekly-report preview
+sudo mmhotline weekly-report send-now
+```
+
+| Action | Flags | Meaning |
+| --- | --- | --- |
+| `record` | `--check-id ID`, `--label LABEL`, `--status ok\|warn\|failed\|skipped`, `--summary TEXT`, `[--expected-every-days N]`, or `--stdin` | Upserts the latest outcome of one scheduled job (`expected_every_days` defaults to `8`; `0` turns overdue flagging off). `--stdin` reads one JSON object with those fields and rejects unknown fields |
+| `remove-check` | `--check-id ID` | Removes a recorded check so disabled jobs are no longer flagged overdue |
+| `preview` | Common flags | Prints the current 7-day weekly report without saving or sending |
+| `send-now` | Common flags | Generates, saves, and queues a weekly report for every contact method with Weekly report enabled |
+
+`contact-methods add` and `contact-methods change` also accept
+`--receive-weekly-report true|false` on every contact method type except
+`automated_voice_call` (which refuses `true`). New non-voice contact methods
+default to `receive_weekly_report: true`.

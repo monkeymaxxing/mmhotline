@@ -145,6 +145,9 @@ func (a *App) teamBackgroundWork(ctx context.Context, report func(error)) bool {
 	if err := a.AnnounceContactCardChange(ctx); err != nil {
 		fail(fmt.Errorf("announce the contact card: %w", err))
 	}
+	if err := a.DriveWeeklyReport(ctx); err != nil {
+		fail(fmt.Errorf("send the weekly report: %w", err))
+	}
 	// A full queue can prevent a new reconciliation notice. Existing
 	// independently revalidated work must still drain.
 	if _, err := a.DispatchOne(ctx); err != nil {

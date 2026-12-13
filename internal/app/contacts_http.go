@@ -211,6 +211,7 @@ func (a *App) renderContactMethodsPage(w http.ResponseWriter, r *http.Request, p
 		// administrator ticks "Shared with the team".
 		defaults := c.Facts().defaultSubscriptions(false)
 		form.Info, form.Warn, form.SOS = containsMember(defaults, "info"), containsMember(defaults, "warn"), containsMember(defaults, "sos")
+		form.ReceiveWeeklyReport = !c.Facts().SOSOnly
 		data.New[c.Name()] = &form
 	}
 	switch r.URL.Query().Get("done") {
@@ -237,6 +238,9 @@ func (a *App) renderContactMethodsPage(w http.ResponseWriter, r *http.Request, p
 		if in != nil && in.ID == c.ID && v.CanEdit {
 			v.Value = in.Fields[v.Facts.ValueField]
 			v.SendWhileUnavailableOrMuted = in.SendWhileUnavailableOrMuted
+			if in.ReceiveWeeklyReport != nil {
+				v.ReceiveWeeklyReport = *in.ReceiveWeeklyReport
+			}
 			v.Info = containsMember(in.Subscriptions, "info")
 			v.Warn = containsMember(in.Subscriptions, "warn")
 			v.SOS = containsMember(in.Subscriptions, "sos")
@@ -251,7 +255,11 @@ func (a *App) renderContactMethodsPage(w http.ResponseWriter, r *http.Request, p
 	}
 	if in != nil && in.ID == "" {
 		if facts, known := contactMethodTypeFacts(in.ContactMethodType); known {
-			data.New[in.ContactMethodType] = &contactMethodView{Facts: facts, ContactMethod: ContactMethod{SendWhileUnavailableOrMuted: in.SendWhileUnavailableOrMuted}, Value: in.Fields[facts.ValueField], Device: in.Fields["pushover_device_name"], Shared: in.Shared, Info: containsMember(in.Subscriptions, "info"), Warn: containsMember(in.Subscriptions, "warn"), SOS: containsMember(in.Subscriptions, "sos")}
+			receiveWeekly := !facts.SOSOnly
+			if in.ReceiveWeeklyReport != nil {
+				receiveWeekly = *in.ReceiveWeeklyReport
+			}
+			data.New[in.ContactMethodType] = &contactMethodView{Facts: facts, ContactMethod: ContactMethod{SendWhileUnavailableOrMuted: in.SendWhileUnavailableOrMuted, ReceiveWeeklyReport: receiveWeekly}, Value: in.Fields[facts.ValueField], Device: in.Fields["pushover_device_name"], Shared: in.Shared, Info: containsMember(in.Subscriptions, "info"), Warn: containsMember(in.Subscriptions, "warn"), SOS: containsMember(in.Subscriptions, "sos")}
 		}
 	}
 	frame, ok := readFrameForPage(w)
@@ -300,7 +308,12 @@ func (a *App) saveContactMethodHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	in := ContactMethodInput{ID: r.PostForm.Get("id"), ContactMethodType: r.PostForm.Get("contact_method_type"), Fields: fields, ExpectedRevision: revision, Shared: r.PostForm.Get("shared_with_team") == "true", SendWhileUnavailableOrMuted: r.PostForm.Get("send_while_unavailable_or_muted") == "true", Subscriptions: r.PostForm["severity"]}
+	var receiveWeekly *bool
+	if facts, known := contactMethodTypeFacts(r.PostForm.Get("contact_method_type")); known && !facts.SOSOnly {
+		v := r.PostForm.Get("receive_weekly_report") == "true"
+		receiveWeekly = &v
+	}
+	in := ContactMethodInput{ID: r.PostForm.Get("id"), ContactMethodType: r.PostForm.Get("contact_method_type"), Fields: fields, ExpectedRevision: revision, Shared: r.PostForm.Get("shared_with_team") == "true", SendWhileUnavailableOrMuted: r.PostForm.Get("send_while_unavailable_or_muted") == "true", ReceiveWeeklyReport: receiveWeekly, Subscriptions: r.PostForm["severity"]}
 	saved, err := a.SaveContactMethod(r.Context(), p, in)
 	if err != nil {
 		a.renderContactMethods(w, r, p, errorStatus(err), publicError(err), &in, nil)

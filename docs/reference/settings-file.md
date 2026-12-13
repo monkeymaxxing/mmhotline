@@ -138,13 +138,14 @@ A key path shows each list item by its position from 0, such as
 | `sending_services` | Yes, may be `{}` | [sending_services](#sending_services) |
 | `mmhotline_down_alarm` | Optional | [mmhotline_down_alarm](#mmhotline_down_alarm) |
 | `status_page` | Optional | [status_page](#status_page) |
+| `weekly_report` | Optional | [weekly_report](#weekly_report) |
 
 `settings apply` applies the parts in this order, one line each:
 the four server and sign-in keys together, `team_name`,
 `fleet_view_command`, `people`, `on_call_schedule`,
 `rules_for_running_agent_playbooks`,
 `services_whose_changes_a_person_must_approve`, `alert_sources`, the
-`systems_repository_commits` parts, the triage agent's parts, the MMHotline-down alarm's wake times,
+`systems_repository_commits` parts, the triage agent's parts, the MMHotline-down alarm's wake times, `weekly_report`,
 `review_agent, review_webhook`, each sending service, `mmhotline_down_alarm`, and
 `status_page`. People apply before the schedule that names them. A part
 that has not changed is not applied again. A part that MMHotline refuses
@@ -885,3 +886,29 @@ component you removed from the list: the page then shows that component's
 ID where it would show its name.
 
 Set up in [Publish a status page](../how-to/publish-a-status-page.md).
+
+## Weekly report
+
+### `weekly_report`
+
+Optional. Leave `weekly_report` out to turn scheduled weekly reports off. When
+present, MMHotline generates a quiet weekly wrap-up in
+`on_call_schedule.time_zone` and delivers it to every non-voice contact method
+that has Weekly report turned on.
+
+| Key | Required | Default | Values |
+| --- | --- | --- | --- |
+| `weekday` | Optional | `1` | `1` (Monday) through `7` (Sunday) |
+| `hour` | Optional | `9` | `0` through `23` |
+| `minute` | Optional | `0` | `0` through `59` |
+
+```yaml
+weekly_report:
+  weekday: 1
+  hour: 9
+  minute: 0
+```
+
+External scheduled jobs (such as a weekly database restore drill or maintenance
+job) can record their latest outcome with `mmhotline weekly-report record`.
+MMHotline saves the newest 52 reports at `/weekly-reports`.

@@ -25,11 +25,11 @@ const reservationDuration = 30 * time.Second
 // raw facts, copied when the delivery is queued, for contact method types that format
 // their own messages.
 type Delivery struct {
-	ID, NotificationKey, AlertID, IncidentID, ContactMethodID, MemberID, ContactMethodType, SentTo, Purpose, Severity, Subject, Message, State, Reason, IDFromSendingService, SentFrom, PublicURL, Reservation string
-	Title, AlertMessage, NotesFromMmhotline, IncidentStatus, CombinedInto                                                                                                                                      string
-	AlertReceivedAt                                                                                                                                                                                            time.Time
-	ContactMethodRevision, IncidentRevision                                                                                                                                                                    int64
-	IgnorePersonal                                                                                                                                                                                             bool
+	ID, NotificationKey, AlertID, IncidentID, WeeklyReportID, ContactMethodID, MemberID, ContactMethodType, SentTo, Purpose, Severity, Subject, Message, State, Reason, IDFromSendingService, SentFrom, PublicURL, Reservation string
+	Title, AlertMessage, NotesFromMmhotline, IncidentStatus, CombinedInto                                                                                                                                                      string
+	AlertReceivedAt                                                                                                                                                                                                            time.Time
+	ContactMethodRevision, IncidentRevision                                                                                                                                                                                    int64
+	IgnorePersonal                                                                                                                                                                                                             bool
 	// MoreSOSIncidentsMessage marks the chat message "{N} more SOS incidents"
 	// that carries the SOS messages beyond the first 10 in 10 minutes.
 	MoreSOSIncidentsMessage bool
@@ -45,12 +45,12 @@ type DeliveryAttempt struct {
 	StartedAt, CompletedAt                                  time.Time
 }
 
-const deliveryColumns = `id,notification_key,alert_id,incident_id,incident_revision,contact_method_id,contact_method_revision,member_id,contact_method_type,sent_to,purpose,severity,subject,message,ignore_personal,state,reason,created_at,next_attempt,attempts,first_attempt,reservation,reserved_until,id_from_sending_service,sent_from,public_url,title,alert_message,notes_from_mmhotline,incident_status,alert_received_at,combined_into,more_sos_incidents_message,call_result`
+const deliveryColumns = `id,notification_key,alert_id,incident_id,incident_revision,contact_method_id,contact_method_revision,member_id,contact_method_type,sent_to,purpose,severity,subject,message,ignore_personal,state,reason,created_at,next_attempt,attempts,first_attempt,reservation,reserved_until,id_from_sending_service,sent_from,public_url,title,alert_message,notes_from_mmhotline,incident_status,alert_received_at,combined_into,more_sos_incidents_message,call_result,weekly_report_id`
 
 func scanDelivery(row interface{ Scan(...any) error }) (Delivery, error) {
 	var d Delivery
 	var created, next, first, until, received int64
-	err := row.Scan(&d.ID, &d.NotificationKey, &d.AlertID, &d.IncidentID, &d.IncidentRevision, &d.ContactMethodID, &d.ContactMethodRevision, &d.MemberID, &d.ContactMethodType, &d.SentTo, &d.Purpose, &d.Severity, &d.Subject, &d.Message, &d.IgnorePersonal, &d.State, &d.Reason, &created, &next, &d.Attempts, &first, &d.Reservation, &until, &d.IDFromSendingService, &d.SentFrom, &d.PublicURL, &d.Title, &d.AlertMessage, &d.NotesFromMmhotline, &d.IncidentStatus, &received, &d.CombinedInto, &d.MoreSOSIncidentsMessage, &d.CallResult)
+	err := row.Scan(&d.ID, &d.NotificationKey, &d.AlertID, &d.IncidentID, &d.IncidentRevision, &d.ContactMethodID, &d.ContactMethodRevision, &d.MemberID, &d.ContactMethodType, &d.SentTo, &d.Purpose, &d.Severity, &d.Subject, &d.Message, &d.IgnorePersonal, &d.State, &d.Reason, &created, &next, &d.Attempts, &first, &d.Reservation, &until, &d.IDFromSendingService, &d.SentFrom, &d.PublicURL, &d.Title, &d.AlertMessage, &d.NotesFromMmhotline, &d.IncidentStatus, &received, &d.CombinedInto, &d.MoreSOSIncidentsMessage, &d.CallResult, &d.WeeklyReportID)
 	d.AlertReceivedAt = deadlineTime(received)
 	d.CreatedAt = deadlineTime(created)
 	d.NextAttempt = deadlineTime(next)
@@ -72,7 +72,7 @@ func insertDelivery(ctx context.Context, tx *sql.Tx, d Delivery) error {
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO deliveries(id,notification_key,alert_id,incident_id,incident_revision,contact_method_id,contact_method_revision,member_id,contact_method_type,sent_to,purpose,severity,subject,message,title,alert_message,notes_from_mmhotline,incident_status,alert_received_at,ignore_personal,state,reason,created_at,next_attempt,combined_into,more_sos_incidents_message) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(notification_key,contact_method_id) DO NOTHING`, d.ID, d.NotificationKey, d.AlertID, d.IncidentID, d.IncidentRevision, d.ContactMethodID, d.ContactMethodRevision, d.MemberID, d.ContactMethodType, d.SentTo, d.Purpose, d.Severity, d.Subject, d.Message, d.Title, d.AlertMessage, d.NotesFromMmhotline, d.IncidentStatus, deadlineUnix(d.AlertReceivedAt), d.IgnorePersonal, d.State, d.Reason, deadlineUnix(d.CreatedAt), deadlineUnix(d.NextAttempt), d.CombinedInto, d.MoreSOSIncidentsMessage)
+	_, err = tx.ExecContext(ctx, `INSERT INTO deliveries(id,notification_key,alert_id,incident_id,incident_revision,contact_method_id,contact_method_revision,member_id,contact_method_type,sent_to,purpose,severity,subject,message,title,alert_message,notes_from_mmhotline,incident_status,alert_received_at,ignore_personal,state,reason,created_at,next_attempt,combined_into,more_sos_incidents_message,weekly_report_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(notification_key,contact_method_id) DO NOTHING`, d.ID, d.NotificationKey, d.AlertID, d.IncidentID, d.IncidentRevision, d.ContactMethodID, d.ContactMethodRevision, d.MemberID, d.ContactMethodType, d.SentTo, d.Purpose, d.Severity, d.Subject, d.Message, d.Title, d.AlertMessage, d.NotesFromMmhotline, d.IncidentStatus, deadlineUnix(d.AlertReceivedAt), d.IgnorePersonal, d.State, d.Reason, deadlineUnix(d.CreatedAt), deadlineUnix(d.NextAttempt), d.CombinedInto, d.MoreSOSIncidentsMessage, d.WeeklyReportID)
 	return err
 }
 
@@ -763,6 +763,9 @@ func contactMethodStillWants(ctx context.Context, tx *sql.Tx, d Delivery, at tim
 			return false, "cancelled", "member removed", nil
 		}
 	}
+	if d.Purpose == "weekly_report" && !c.ReceiveWeeklyReport {
+		return false, "cancelled", "weekly report turned off for this contact method", nil
+	}
 	allowed, reason, err := DeliveryAllowed(ctx, tx, c.MemberID, c.ContactMethodType, c.SendWhileUnavailableOrMuted, d.IgnorePersonal, at)
 	return allowed, "suppressed", reason, err
 }
@@ -984,6 +987,8 @@ func (a *App) dispatchReserved(ctx context.Context, d Delivery, contactMethodTyp
 		body += "\n\n" + d.PublicURL + "/incidents/" + d.IncidentID
 	} else if d.AlertID != "" {
 		body += "\n\n" + d.PublicURL + "/alerts/" + d.AlertID
+	} else if d.WeeklyReportID != "" && d.PublicURL != "" {
+		body += "\n\n" + d.PublicURL + "/weekly-reports/" + d.WeeklyReportID
 	}
 	subject := d.Subject
 	if d.MoreSOSIncidentsMessage {
@@ -1000,7 +1005,7 @@ func (a *App) dispatchReserved(ctx context.Context, d Delivery, contactMethodTyp
 	}
 	acknowledgementClaimsSetUp := slices.ContainsFunc(slices.Collect(maps.Values(a.configuredContactMethodTypes())), func(c ContactMethodType) bool { return c.Facts().ClaimMethod == "acknowledgement" })
 	request := ContactMethodSend{AcknowledgementClaimsSetUp: acknowledgementClaimsSetUp, ClaimButtons: claimButtons(d, facts, combined), DeliveryID: d.ID, Purpose: d.Purpose, Severity: d.Severity, SentTo: d.SentTo, SentFrom: d.SentFrom, Subject: subject, Text: body, Settings: settings, Secret: secret,
-		Title: d.Title, AlertMessage: d.AlertMessage, NotesFromMmhotline: d.NotesFromMmhotline, AlertID: d.AlertID, IncidentID: d.IncidentID, IncidentStatus: d.IncidentStatus, AlertReceivedAt: d.AlertReceivedAt, PublicURL: d.PublicURL, CombinedAlerts: combined,
+		Title: d.Title, AlertMessage: d.AlertMessage, NotesFromMmhotline: d.NotesFromMmhotline, AlertID: d.AlertID, IncidentID: d.IncidentID, WeeklyReportID: d.WeeklyReportID, IncidentStatus: d.IncidentStatus, AlertReceivedAt: d.AlertReceivedAt, PublicURL: d.PublicURL, CombinedAlerts: combined,
 		DeliveryAttemptID: d.Reservation, MemberName: memberName, TeamName: teamName, ResolvesAnSOSThatWaitedForAServerReplacement: resolvesAReplacementSOS}
 	attemptTimeLimit := facts.AttemptTimeLimit
 	if attemptTimeLimit == 0 {
@@ -1256,9 +1261,9 @@ func recordContactMethodOutcome(ctx context.Context, tx *sql.Tx, d Delivery, acc
 	keptNote := ""
 	if !facts.CombinesMessages {
 		// A contact method type that sends every alert separately (webhook) would pile
-		// up retries while it is down. SOS alerts and tests are never
-		// dropped, and never count as the newest.
-		const droppable = `contact_method_id=? AND severity!='sos' AND purpose!='contact_method_test' AND ` + pendingDelivery
+		// up retries while it is down. SOS alerts, tests, and weekly reports are never
+		// dropped, and never count as the newest alert.
+		const droppable = `contact_method_id=? AND severity!='sos' AND purpose NOT IN ('contact_method_test','weekly_report') AND ` + pendingDelivery
 		if _, err = tx.ExecContext(ctx, `UPDATE deliveries SET state='cancelled',reason=?,next_attempt=0 WHERE `+droppable+` AND id!=(SELECT id FROM deliveries WHERE `+droppable+` ORDER BY created_at DESC,id DESC LIMIT 1)`, fmt.Sprintf("Not sent: the contact method has been failing since %s", failingSince), d.ContactMethodID, d.ContactMethodID); err != nil {
 			return err
 		}
@@ -1341,6 +1346,8 @@ func (d Delivery) PurposeLabel() string {
 		return "Notice from MMHotline"
 	case "contact_method_test":
 		return "Test"
+	case "weekly_report":
+		return "Weekly report"
 	}
 	return d.Purpose
 }

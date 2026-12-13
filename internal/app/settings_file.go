@@ -49,6 +49,7 @@ type Settings struct {
 	SendingServices                        SettingsSendingServices                        `yaml:"sending_services"`
 	DownAlarm                              *SettingsDownAlarm                             `yaml:"mmhotline_down_alarm" settings:"optional"`
 	StatusPage                             *SettingsStatusPage                            `yaml:"status_page" settings:"optional"`
+	WeeklyReport                           *SettingsWeeklyReport                          `yaml:"weekly_report" settings:"optional"`
 	People                                 []SettingsPerson                               `yaml:"people"`
 	OnCallSchedule                         SettingsOnCallSchedule                         `yaml:"on_call_schedule"`
 	AlertSources                           []SettingsAlertSource                          `yaml:"alert_sources"`
@@ -242,6 +243,15 @@ type SettingsStatusPageComponent struct {
 	ComponentID string `yaml:"component_id"`
 	Name        string `yaml:"name"`
 	Description string `yaml:"description" settings:"optional"`
+}
+
+// SettingsWeeklyReport sets when MMHotline sends the scheduled weekly summary,
+// in on_call_schedule.time_zone. Leaving weekly_report out turns scheduled
+// weekly reports off.
+type SettingsWeeklyReport struct {
+	Weekday *int `yaml:"weekday" settings:"optional" json:"weekday,omitempty"`
+	Hour    *int `yaml:"hour" settings:"optional" json:"hour,omitempty"`
+	Minute  *int `yaml:"minute" settings:"optional" json:"minute,omitempty"`
 }
 
 // SettingsPerson is one person on the team, identified by the sign-in email

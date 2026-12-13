@@ -72,14 +72,14 @@ type ContactMethodSettings struct {
 type ContactMethodSend struct {
 	// AcknowledgementClaimsSetUp: a configured contact method type claims an
 	// incident when a person acknowledges its alert (Pushover).
-	AcknowledgementClaimsSetUp                     bool
-	DeliveryID, Purpose, Severity                  string
-	SentTo, SentFrom                               string
-	Subject, Text                                  string
-	Settings, Secret                               string
-	Title, AlertMessage, NotesFromMmhotline        string
-	AlertID, IncidentID, IncidentStatus, PublicURL string
-	AlertReceivedAt                                time.Time
+	AcknowledgementClaimsSetUp                                     bool
+	DeliveryID, Purpose, Severity                                  string
+	SentTo, SentFrom                                               string
+	Subject, Text                                                  string
+	Settings, Secret                                               string
+	Title, AlertMessage, NotesFromMmhotline                        string
+	AlertID, IncidentID, WeeklyReportID, IncidentStatus, PublicURL string
+	AlertReceivedAt                                                time.Time
 	// CombinedAlerts lists every alert in a combined message, this delivery's
 	// own first; it is empty for a message about one alert. Subject and Text
 	// already hold the plain combined rendering.

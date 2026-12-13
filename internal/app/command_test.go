@@ -131,14 +131,14 @@ func TestCommandContactMethodsHandlerAndPageOwnership(t *testing.T) {
 	send := true
 	in := ContactMethodsCommandRequest{SignInEmailAddress: members[1].SignInEmailAddress, ContactMethodType: "email", EmailAddress: "backup@example.com", AlertSeverities: &severities, SendWhileUnavailableOrMuted: &send}
 	result, raw := commandRequest(t, a, CommandRequest{Group: "contact-methods", Action: "add", ContactMethods: in}, 200)
-	assertCommandKeys(t, raw, "contact_methods", "contact_method_id", "sign_in_email_address", "shared_with_team", "contact_method_type", "sends_to", "alert_severities", "send_while_unavailable_or_muted", "last_test_message", "delivery_state", "delivery_state_explanation", "queued_at")
+	assertCommandKeys(t, raw, "contact_methods", "contact_method_id", "sign_in_email_address", "shared_with_team", "contact_method_type", "sends_to", "alert_severities", "send_while_unavailable_or_muted", "receive_weekly_report", "last_test_message", "delivery_state", "delivery_state_explanation", "queued_at")
 	if len(result.ContactMethods) != 1 || result.ContactMethods[0].LastTestMessage.DeliveryState != "queued" || !strings.Contains(result.Message, "test message for the contact method is queued") {
 		t.Fatal(raw)
 	}
 	var fields struct {
 		ContactMethods []map[string]json.RawMessage `json:"contact_methods"`
 	}
-	if err := json.Unmarshal([]byte(raw), &fields); err != nil || len(fields.ContactMethods[0]) != 8 {
+	if err := json.Unmarshal([]byte(raw), &fields); err != nil || len(fields.ContactMethods[0]) != 9 {
 		t.Fatalf("wrong contact method key set: %s %v", raw, err)
 	}
 	var testFields map[string]json.RawMessage

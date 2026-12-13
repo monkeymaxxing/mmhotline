@@ -481,12 +481,16 @@ func TestUpgradeFormat6To7PreservesReviewAgentAppliedPart(t *testing.T) {
 	f.start()
 
 	// Simulate a pre-format-7 database that has only the legacy "review_agent"
-	// part row (and no "review_agent, review_webhook" row or review_webhook_setup table).
+	// part row (and no format 7 or format 8 schema objects).
 	if _, err := f.a.Store.db.Exec(`
 		DELETE FROM settings_file_parts WHERE part=?;
 		INSERT INTO settings_file_parts(part,applied_fingerprint,applied_at,applied_values,failure_reason,failed_at,notes)
 		VALUES('review_agent','legacy-fp',1700000000,'','',0,'');
 		DROP TABLE review_webhook_setup;
+		DROP TABLE weekly_report_checks;
+		DROP TABLE weekly_reports;
+		ALTER TABLE contact_methods DROP COLUMN receive_weekly_report;
+		ALTER TABLE deliveries DROP COLUMN weekly_report_id;
 		PRAGMA user_version=6;
 	`, reviewSetupPartName); err != nil {
 		t.Fatal(err)

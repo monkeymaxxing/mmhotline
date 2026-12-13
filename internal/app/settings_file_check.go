@@ -160,6 +160,9 @@ func checkSettings(s Settings, problems *settingsProblems) {
 	people := checkPeopleSettings(s.People, problems)
 	checkOnCallScheduleSettings(s.OnCallSchedule, people, problems)
 	checkAlertSourcesSettings(s.AlertSources, problems)
+	if s.WeeklyReport != nil {
+		checkWeeklyReportSettings(*s.WeeklyReport, problems)
+	}
 }
 
 // ParseWebURL is the rule for web_url: an HTTPS origin, or

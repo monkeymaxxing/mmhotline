@@ -17,6 +17,7 @@ type ContactMethod struct {
 	Revision                                          int64
 	LastTest                                          *Delivery
 	SendWhileUnavailableOrMuted                       bool
+	ReceiveWeeklyReport                               bool
 	Subscriptions                                     []string
 	// NewSecret is set only in the result of creating a contact method whose
 	// contact method type made a secret, so it can be shown once.
@@ -44,18 +45,21 @@ type ContactMethodInput struct {
 	ID, ContactMethodType               string
 	Fields                              map[string]string
 	Shared, SendWhileUnavailableOrMuted bool
-	OwnerSignInEmailAddress             string // trusted command only; browser operations cannot select another owner
-	ExpectedRevision                    int64
-	Subscriptions                       []string
+	// ReceiveWeeklyReport is nil to keep the default (!SOSOnly on create,
+	// unchanged on update), or explicit true/false when supplied by form or CLI.
+	ReceiveWeeklyReport     *bool
+	OwnerSignInEmailAddress string // trusted command only; browser operations cannot select another owner
+	ExpectedRevision        int64
+	Subscriptions           []string
 }
 
 func scanContactMethod(row interface{ Scan(...any) error }) (ContactMethod, error) {
 	var c ContactMethod
-	err := row.Scan(&c.ID, &c.MemberID, &c.ContactMethodType, &c.Settings, &c.SentTo, &c.Revision, &c.SendWhileUnavailableOrMuted)
+	err := row.Scan(&c.ID, &c.MemberID, &c.ContactMethodType, &c.Settings, &c.SentTo, &c.Revision, &c.SendWhileUnavailableOrMuted, &c.ReceiveWeeklyReport)
 	return c, err
 }
 
-const contactMethodColumns = `id,member_id,contact_method_type,settings_json,sent_to,revision,send_while_unavailable_or_muted`
+const contactMethodColumns = `id,member_id,contact_method_type,settings_json,sent_to,revision,send_while_unavailable_or_muted,receive_weekly_report`
 
 // Setting returns one stored setting, such as "email_address", for display.
 func (c ContactMethod) Setting(field string) string { return settingValue(c.Settings, field) }
@@ -215,6 +219,9 @@ func (a *App) SaveContactMethod(ctx context.Context, p Principal, in ContactMeth
 			return c, fmt.Errorf("%w: %s contact method is only for SOS", ErrInvalid, cardTitleWithArticle(facts))
 		}
 	}
+	if facts.SOSOnly && in.ReceiveWeeklyReport != nil && *in.ReceiveWeeklyReport {
+		return c, fmt.Errorf("%w: %s contact method is only for SOS and cannot receive weekly reports", ErrInvalid, cardTitleWithArticle(facts))
+	}
 	err = a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
 		m, err := RequireMember(ctx, tx, p, false)
 		if err != nil {
@@ -254,7 +261,11 @@ func (a *App) SaveContactMethod(ctx context.Context, p Principal, in ContactMeth
 				}
 				memberID = ""
 			}
-			c, err = createContactMethodTx(ctx, tx, contactMethodType, memberID, settings, in.SendWhileUnavailableOrMuted, values, m.Name, a.Now())
+			receiveWeeklyReport := !facts.SOSOnly
+			if in.ReceiveWeeklyReport != nil {
+				receiveWeeklyReport = *in.ReceiveWeeklyReport
+			}
+			c, err = createContactMethodTx(ctx, tx, contactMethodType, memberID, settings, in.SendWhileUnavailableOrMuted, receiveWeeklyReport, values, m.Name, a.Now())
 			return err
 		} else {
 			c, err = contactMethodByID(ctx, tx, in.ID)
@@ -280,7 +291,11 @@ func (a *App) SaveContactMethod(ctx context.Context, p Principal, in ContactMeth
 			if err != nil {
 				return err
 			}
-			if c.Settings == settings.JSON && c.SendWhileUnavailableOrMuted == in.SendWhileUnavailableOrMuted && slices.Equal(c.Subscriptions, values) {
+			receiveWeeklyReport := c.ReceiveWeeklyReport
+			if in.ReceiveWeeklyReport != nil {
+				receiveWeeklyReport = *in.ReceiveWeeklyReport
+			}
+			if c.Settings == settings.JSON && c.SendWhileUnavailableOrMuted == in.SendWhileUnavailableOrMuted && c.ReceiveWeeklyReport == receiveWeeklyReport && slices.Equal(c.Subscriptions, values) {
 				return nil
 			}
 			if facts.MaximumPerPerson > 0 {
@@ -292,9 +307,10 @@ func (a *App) SaveContactMethod(ctx context.Context, p Principal, in ContactMeth
 			c.Settings = settings.JSON
 			c.SentTo = settings.SentTo
 			c.SendWhileUnavailableOrMuted = in.SendWhileUnavailableOrMuted
+			c.ReceiveWeeklyReport = receiveWeeklyReport
 			c.Revision++
 			// New settings start a new count of failures in a row.
-			_, err = tx.ExecContext(ctx, `UPDATE contact_methods SET settings_json=?,sent_to=?,send_while_unavailable_or_muted=?,revision=?,failures_in_a_row=CASE WHEN settings_json=? THEN failures_in_a_row ELSE 0 END,failing_since=CASE WHEN settings_json=? THEN failing_since ELSE 0 END WHERE id=?`, c.Settings, c.SentTo, c.SendWhileUnavailableOrMuted, c.Revision, c.Settings, c.Settings, c.ID)
+			_, err = tx.ExecContext(ctx, `UPDATE contact_methods SET settings_json=?,sent_to=?,send_while_unavailable_or_muted=?,receive_weekly_report=?,revision=?,failures_in_a_row=CASE WHEN settings_json=? THEN failures_in_a_row ELSE 0 END,failing_since=CASE WHEN settings_json=? THEN failing_since ELSE 0 END WHERE id=?`, c.Settings, c.SentTo, c.SendWhileUnavailableOrMuted, c.ReceiveWeeklyReport, c.Revision, c.Settings, c.Settings, c.ID)
 			if err != nil {
 				return err
 			}
@@ -335,7 +351,7 @@ func (a *App) SaveContactMethod(ctx context.Context, p Principal, in ContactMeth
 // createContactMethodTx adds a contact method in the caller's team
 // transaction, within the installation's limits. memberID is empty for a shared
 // contact method. Every new contact method can send from the start and queues a test.
-func createContactMethodTx(ctx context.Context, tx *sql.Tx, contactMethodType ContactMethodType, memberID string, settings ContactMethodSettings, sendWhileUnavailableOrMuted bool, subscriptions []string, actorName string, now time.Time) (ContactMethod, error) {
+func createContactMethodTx(ctx context.Context, tx *sql.Tx, contactMethodType ContactMethodType, memberID string, settings ContactMethodSettings, sendWhileUnavailableOrMuted, receiveWeeklyReport bool, subscriptions []string, actorName string, now time.Time) (ContactMethod, error) {
 	var count int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM contact_methods WHERE deleted=0`).Scan(&count); err != nil {
 		return ContactMethod{}, err
@@ -357,8 +373,8 @@ func createContactMethodTx(ctx context.Context, tx *sql.Tx, contactMethodType Co
 			return ContactMethod{}, fmt.Errorf("%w: an installation can have at most %d %s contact methods", ErrRateLimited, facts.MaximumPerInstallation, cardTitleInSentence(facts))
 		}
 	}
-	c := ContactMethod{ID: NewID(), MemberID: memberID, ContactMethodType: contactMethodType.Name(), Settings: settings.JSON, SentTo: settings.SentTo, Revision: 1, SendWhileUnavailableOrMuted: sendWhileUnavailableOrMuted, NewSecret: settings.Secret, Subscriptions: subscriptions}
-	_, err := tx.ExecContext(ctx, `INSERT INTO contact_methods(id,member_id,contact_method_type,settings_json,secret,sent_to,revision,send_while_unavailable_or_muted) VALUES(?,?,?,?,?,?,?,?)`, c.ID, c.MemberID, c.ContactMethodType, c.Settings, settings.Secret, c.SentTo, c.Revision, c.SendWhileUnavailableOrMuted)
+	c := ContactMethod{ID: NewID(), MemberID: memberID, ContactMethodType: contactMethodType.Name(), Settings: settings.JSON, SentTo: settings.SentTo, Revision: 1, SendWhileUnavailableOrMuted: sendWhileUnavailableOrMuted, ReceiveWeeklyReport: receiveWeeklyReport, NewSecret: settings.Secret, Subscriptions: subscriptions}
+	_, err := tx.ExecContext(ctx, `INSERT INTO contact_methods(id,member_id,contact_method_type,settings_json,secret,sent_to,revision,send_while_unavailable_or_muted,receive_weekly_report) VALUES(?,?,?,?,?,?,?,?,?)`, c.ID, c.MemberID, c.ContactMethodType, c.Settings, settings.Secret, c.SentTo, c.Revision, c.SendWhileUnavailableOrMuted, c.ReceiveWeeklyReport)
 	if err != nil {
 		return c, err
 	}

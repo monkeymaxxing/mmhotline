@@ -91,7 +91,7 @@ func (a *App) AddPhoneNumber(ctx context.Context, p Principal, typed string) (Ph
 
 		contactMethodType, _ := a.contactMethodTypeFor("automated_voice_call")
 		// Calls follow availability and team mute by default.
-		c, err := createContactMethodTx(ctx, tx, contactMethodType, m.ID, settings, false, []string{"sos"}, m.Name, a.Now())
+		c, err := createContactMethodTx(ctx, tx, contactMethodType, m.ID, settings, false, false, []string{"sos"}, m.Name, a.Now())
 		if err != nil {
 			return err
 		}

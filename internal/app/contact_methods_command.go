@@ -21,6 +21,7 @@ type ContactMethodsCommandRequest struct {
 	PhoneNumberToCall           string    `json:"phone_number_to_call,omitempty"`
 	AlertSeverities             *[]string `json:"alert_severities,omitempty"`
 	SendWhileUnavailableOrMuted *bool     `json:"send_while_unavailable_or_muted,omitempty"`
+	ReceiveWeeklyReport         *bool     `json:"receive_weekly_report,omitempty"`
 }
 type CommandLastTestMessage struct {
 	DeliveryState            string    `json:"delivery_state"`
@@ -35,6 +36,7 @@ type CommandContactMethod struct {
 	SendsTo                     string                  `json:"sends_to"`
 	AlertSeverities             []string                `json:"alert_severities"`
 	SendWhileUnavailableOrMuted bool                    `json:"send_while_unavailable_or_muted"`
+	ReceiveWeeklyReport         bool                    `json:"receive_weekly_report"`
 	LastTestMessage             *CommandLastTestMessage `json:"last_test_message"`
 	// PushoverAcknowledgementProblem is set when an acknowledgement in Pushover
 	// came from another Pushover user, so it did not claim an incident. It says
@@ -111,7 +113,7 @@ func (a *App) contactMethodsCommand(ctx context.Context, p Principal, action str
 			values := facts.defaultSubscriptions(request.SharedWithTeam)
 			request.AlertSeverities = &values
 		}
-		in := ContactMethodInput{ContactMethodType: request.ContactMethodType, Shared: request.SharedWithTeam, OwnerSignInEmailAddress: request.SignInEmailAddress, Subscriptions: *request.AlertSeverities, Fields: map[string]string{"email_address": request.EmailAddress, "outgoing_webhook_url": request.OutgoingWebhookURL, "outgoing_webhook_bearer_token": request.OutgoingWebhookBearerToken, "phone_number_to_call": request.PhoneNumberToCall, "pushover_user_key": request.PushoverUserKey, "pushover_device_name": request.PushoverDeviceName}}
+		in := ContactMethodInput{ContactMethodType: request.ContactMethodType, Shared: request.SharedWithTeam, OwnerSignInEmailAddress: request.SignInEmailAddress, Subscriptions: *request.AlertSeverities, ReceiveWeeklyReport: request.ReceiveWeeklyReport, Fields: map[string]string{"email_address": request.EmailAddress, "outgoing_webhook_url": request.OutgoingWebhookURL, "outgoing_webhook_bearer_token": request.OutgoingWebhookBearerToken, "phone_number_to_call": request.PhoneNumberToCall, "pushover_user_key": request.PushoverUserKey, "pushover_device_name": request.PushoverDeviceName}}
 		if request.SendWhileUnavailableOrMuted != nil {
 			in.SendWhileUnavailableOrMuted = *request.SendWhileUnavailableOrMuted
 		}
@@ -149,15 +151,15 @@ func (a *App) contactMethodsCommand(ctx context.Context, p Principal, action str
 			err = a.SendContactMethodTest(ctx, p, selected.ID)
 			result.Message = "Test message queued; inspect the last test result for delivery."
 		case "change":
-			if request.AlertSeverities == nil && request.SendWhileUnavailableOrMuted == nil {
-				return fmt.Errorf("%w: provide --alert-severities or --send-while-unavailable-or-muted", ErrInvalid)
+			if request.AlertSeverities == nil && request.SendWhileUnavailableOrMuted == nil && request.ReceiveWeeklyReport == nil {
+				return fmt.Errorf("%w: provide --alert-severities, --send-while-unavailable-or-muted, or --receive-weekly-report", ErrInvalid)
 			}
 			fields := map[string]string{}
 			facts, _ := contactMethodTypeFacts(selected.ContactMethodType)
 			for _, field := range facts.SettingsFields {
 				fields[field] = selected.Setting(field)
 			}
-			in := ContactMethodInput{ID: selected.ID, ContactMethodType: selected.ContactMethodType, Fields: fields, Shared: selected.MemberID == "", ExpectedRevision: selected.Revision, Subscriptions: selected.Subscriptions, SendWhileUnavailableOrMuted: selected.SendWhileUnavailableOrMuted}
+			in := ContactMethodInput{ID: selected.ID, ContactMethodType: selected.ContactMethodType, Fields: fields, Shared: selected.MemberID == "", ExpectedRevision: selected.Revision, Subscriptions: selected.Subscriptions, SendWhileUnavailableOrMuted: selected.SendWhileUnavailableOrMuted, ReceiveWeeklyReport: request.ReceiveWeeklyReport}
 			if request.AlertSeverities != nil {
 				in.Subscriptions = *request.AlertSeverities
 			}
@@ -189,7 +191,7 @@ func (a *App) contactMethodsCommand(ctx context.Context, p Principal, action str
 		if action == "list" && ((request.SharedWithTeam && c.MemberID != "") || (request.SignInEmailAddress != "" && !strings.EqualFold(signInEmailAddresses[c.MemberID], request.SignInEmailAddress))) {
 			continue
 		}
-		out := CommandContactMethod{ContactMethodID: c.ID, SignInEmailAddress: signInEmailAddresses[c.MemberID], SharedWithTeam: c.MemberID == "", ContactMethodType: c.ContactMethodType, SendsTo: c.SentToText(), AlertSeverities: append([]string{}, c.Subscriptions...), SendWhileUnavailableOrMuted: c.SendWhileUnavailableOrMuted}
+		out := CommandContactMethod{ContactMethodID: c.ID, SignInEmailAddress: signInEmailAddresses[c.MemberID], SharedWithTeam: c.MemberID == "", ContactMethodType: c.ContactMethodType, SendsTo: c.SentToText(), AlertSeverities: append([]string{}, c.Subscriptions...), SendWhileUnavailableOrMuted: c.SendWhileUnavailableOrMuted, ReceiveWeeklyReport: c.ReceiveWeeklyReport}
 		if c.LastTest != nil {
 			out.LastTestMessage = &CommandLastTestMessage{DeliveryState: c.LastTest.State, DeliveryStateExplanation: c.LastTest.Reason, QueuedAt: c.LastTest.CreatedAt}
 		}

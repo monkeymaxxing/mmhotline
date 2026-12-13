@@ -258,6 +258,8 @@ var databaseFormatUpgrades = []func(*sql.Tx) error{
 	addRunLimit,
 	// Format 7: optional vendor-neutral review_webhook setup.
 	addReviewWebhookSetup,
+	// Format 8: weekly reports, recorded scheduled checks, and per-contact-method weekly report opt-in.
+	addWeeklyReports,
 }
 
 // currentDatabaseFormat is the format Setup creates and Open upgrades to.

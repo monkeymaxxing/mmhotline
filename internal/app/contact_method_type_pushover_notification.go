@@ -306,6 +306,8 @@ func (c *PushoverNotificationContactMethodType) Send(ctx context.Context, m Cont
 		link += "/incidents/" + m.IncidentID
 	} else if m.AlertID != "" {
 		link += "/alerts/" + m.AlertID
+	} else if m.WeeklyReportID != "" && m.PublicURL != "" {
+		link += "/weekly-reports/" + m.WeeklyReportID
 	}
 	if emergency {
 		priority = 2
