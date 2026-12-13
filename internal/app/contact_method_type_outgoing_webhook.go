@@ -119,6 +119,10 @@ func webhookBody(m ContactMethodSend) ([]byte, error) {
 	if title == "" {
 		title, message = m.Subject, m.Text
 	}
+	purpose := m.Purpose
+	if isSystemSummaryDeliveryPurpose(purpose) {
+		purpose = "system_summary"
+	}
 	body := struct {
 		DeliveryID         string `json:"mmhotline_delivery_id"`
 		Purpose            string `json:"delivery_purpose"`
@@ -128,21 +132,21 @@ func webhookBody(m ContactMethodSend) ([]byte, error) {
 		NotesFromMmhotline string `json:"notes_from_mmhotline,omitempty"`
 		AlertID            string `json:"mmhotline_alert_id,omitempty"`
 		IncidentID         string `json:"mmhotline_incident_id,omitempty"`
-		WeeklyReportID     string `json:"mmhotline_weekly_report_id,omitempty"`
+		SystemSummaryID    string `json:"mmhotline_system_summary_id,omitempty"`
 		IncidentStatus     string `json:"incident_status,omitempty"`
 		IncidentURL        string `json:"incident_url,omitempty"`
 		AlertURL           string `json:"alert_url,omitempty"`
-		WeeklyReportURL    string `json:"weekly_report_url,omitempty"`
+		SystemSummaryURL   string `json:"system_summary_url,omitempty"`
 		AlertReceivedAt    string `json:"alert_received_at,omitempty"`
-	}{DeliveryID: m.DeliveryID, Purpose: m.Purpose, Severity: m.Severity, Title: title, Message: message, NotesFromMmhotline: m.NotesFromMmhotline, AlertID: m.AlertID, IncidentID: m.IncidentID, WeeklyReportID: m.WeeklyReportID, IncidentStatus: m.IncidentStatus}
+	}{DeliveryID: m.DeliveryID, Purpose: purpose, Severity: m.Severity, Title: title, Message: message, NotesFromMmhotline: m.NotesFromMmhotline, AlertID: m.AlertID, IncidentID: m.IncidentID, SystemSummaryID: m.SystemSummaryID, IncidentStatus: m.IncidentStatus}
 	if m.IncidentID != "" && m.PublicURL != "" {
 		body.IncidentURL = m.PublicURL + "/incidents/" + m.IncidentID
 	}
 	if m.AlertID != "" && m.PublicURL != "" {
 		body.AlertURL = m.PublicURL + "/alerts/" + m.AlertID
 	}
-	if m.WeeklyReportID != "" && m.PublicURL != "" {
-		body.WeeklyReportURL = m.PublicURL + "/weekly-reports/" + m.WeeklyReportID
+	if m.SystemSummaryID != "" && m.PublicURL != "" {
+		body.SystemSummaryURL = m.PublicURL + "/summaries/" + m.SystemSummaryID
 	}
 	if !m.AlertReceivedAt.IsZero() {
 		body.AlertReceivedAt = m.AlertReceivedAt.UTC().Format(time.RFC3339)

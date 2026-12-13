@@ -43,7 +43,7 @@ templ contactMethodSubscriptionFields(method contactMethodView) {
 		}
 	</div>
 	if !method.Facts.SOSOnly {
-		<label class="field"><span><input type="checkbox" name="receive_weekly_report" value="true" if method.ReceiveWeeklyReport { checked }/> Weekly report</span></label>
+		<label class="field"><span><input type="checkbox" name="receive_system_summary" value="true" if method.ReceiveSystemSummary { checked }/> System summaries</span></label>
 	}
 	if method.Facts.WakesPeople {
 		@contactMethodSendWhileUnavailableOption(method)
@@ -251,8 +251,8 @@ templ contactMethodNotifications(frame pageFrame, deliveries []deliveryPageView)
 							<a href={ "/incidents/" + delivery.IncidentID }>@withBreaksAfterSeparators(humanizeAlertTitle(delivery.Title))</a>
 						} else if delivery.AlertID != "" {
 							<a href={ "/alerts/" + delivery.AlertID }>@withBreaksAfterSeparators(humanizeAlertTitle(delivery.Title))</a>
-						} else if delivery.WeeklyReportID != "" {
-							<a href={ "/weekly-reports/" + delivery.WeeklyReportID }>@withBreaksAfterSeparators(delivery.Title)</a>
+						} else if delivery.SystemSummaryID != "" {
+							<a href={ "/summaries/" + delivery.SystemSummaryID }>@withBreaksAfterSeparators(delivery.Title)</a>
 						} else {
 							@withBreaksAfterSeparators(humanizeAlertTitle(delivery.Title))
 						}
@@ -500,8 +500,8 @@ templ deliveryPageBody(frame pageFrame, data deliveryPageData) {
 					<p><a href={ "/incidents/" + data.Delivery.IncidentID }>Back to the incident</a></p>
 				} else if data.Delivery.AlertID != "" {
 					<p><a href={ "/alerts/" + data.Delivery.AlertID }>Open the alert</a></p>
-				} else if data.Delivery.WeeklyReportID != "" {
-					<p><a href={ "/weekly-reports/" + data.Delivery.WeeklyReportID }>Open the weekly report</a></p>
+				} else if data.Delivery.SystemSummaryID != "" {
+					<p><a href={ "/summaries/" + data.Delivery.SystemSummaryID }>Open the summary</a></p>
 				}
 				<dl class="kv">
 					<dt>Purpose</dt>

@@ -251,14 +251,14 @@ func (c *SlackMessageContactMethodType) Send(ctx context.Context, m ContactMetho
 		return DeliveryResult{State: "failed", Diagnostic: "Not sent: the Slack settings are incomplete"}
 	}
 	var message slackMessage
-	if m.Purpose == "weekly_report" && utf8.RuneCountInString(m.Text) > slackMaximumSectionRunes {
+	if isSystemSummaryDeliveryPurpose(m.Purpose) && utf8.RuneCountInString(m.Text) > slackMaximumSectionRunes {
 		reportURL := ""
 		bodyText := m.Text
-		if m.WeeklyReportID != "" && m.PublicURL != "" {
-			reportURL = strings.TrimRight(m.PublicURL, "/") + "/weekly-reports/" + m.WeeklyReportID
+		if m.SystemSummaryID != "" && m.PublicURL != "" {
+			reportURL = strings.TrimRight(m.PublicURL, "/") + "/summaries/" + m.SystemSummaryID
 			bodyText = strings.TrimSuffix(bodyText, "\n\n"+reportURL)
 		}
-		chunks := splitWeeklyReportMessage(bodyText, slackMaximumSectionRunes, 10, utf8.RuneCountInString)
+		chunks := splitSystemSummaryMessage(bodyText, slackMaximumSectionRunes, 10, utf8.RuneCountInString)
 		blocks := make([]slackBlock, 0, len(chunks)+1)
 		for _, chunk := range chunks {
 			blocks = append(blocks, slackBlock{Type: "section", Text: &slackText{Type: "plain_text", Text: chunk}})

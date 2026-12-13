@@ -700,7 +700,7 @@ func runLimitUseLines(ctx context.Context, tx *sql.Tx, now time.Time) ([]string,
 		case r.purpose == "software_review":
 			count("software review", "the scheduled software review", false)
 		case r.purpose == "weekly_report":
-			count("weekly report", "the weekly report", false)
+			count("system summary", "the system summary", false)
 		case r.purpose == "commit_review":
 			count("commit review", "the commit reviews", false)
 		case r.problems > 1:

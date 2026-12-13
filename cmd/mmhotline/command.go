@@ -40,7 +40,7 @@ var commandActions = map[string][]string{
 	"approval-requests": {"list", "show"},
 	// check, trust-through, and mark-reviewed act; list and show only read.
 	"commit-reviews": {"check", "trust-through", "mark-reviewed", "list", "show"},
-	"weekly-report":  {"record", "remove-check", "preview", "send-now"},
+	"system-summary": {"record", "remove-check", "preview", "send-now"},
 }
 
 func runManagementCommand(group string, args []string) error {
@@ -102,8 +102,8 @@ func runManagementCommand(group string, args []string) error {
 		validate = approvalRequestsFlags(flags, action, &request.ApprovalRequests)
 	case "commit-reviews":
 		validate = commitReviewsFlags(flags, action, &request.CommitReviews)
-	case "weekly-report":
-		validate = weeklyReportFlags(flags, action, &request.WeeklyReport)
+	case "system-summary":
+		validate = systemSummaryFlags(flags, action, &request.SystemSummary)
 	case "contact-methods":
 		in := &request.ContactMethods
 		if action == "list" || action == "add" {
@@ -136,12 +136,12 @@ func runManagementCommand(group string, args []string) error {
 			})
 		}
 		if action == "add" || action == "change" {
-			flags.Func("receive-weekly-report", "true or false", func(value string) error {
+			flags.Func("receive-system-summary", "true or false", func(value string) error {
 				if value != "true" && value != "false" {
 					return errors.New("use true or false")
 				}
 				parsed, _ := strconv.ParseBool(value)
-				in.ReceiveWeeklyReport = &parsed
+				in.ReceiveSystemSummary = &parsed
 				return nil
 			})
 			usage := "comma-separated sos,warn,info; empty means no alerts; left out, the contact method keeps its alerts"
@@ -258,8 +258,8 @@ func runManagementCommand(group string, args []string) error {
 		// The test checks in, waits for the Worker's test sends (up to 30s on
 		// the Worker), and cancels Pushover emergency repeats afterwards.
 		result, err = sendCommandWithTimeout(context.Background(), *socket, request, 2*time.Minute)
-	} else if group == "weekly-report" && (action == "preview" || action == "send-now") {
-		// Generating a weekly report may call the triage agent (5-minute limit)
+	} else if group == "system-summary" && (action == "preview" || action == "send-now") {
+		// Generating a system summary may call the triage agent (5-minute limit)
 		// and fall back cleanly if it times out.
 		result, err = sendCommandWithTimeout(context.Background(), *socket, request, 6*time.Minute)
 	} else {

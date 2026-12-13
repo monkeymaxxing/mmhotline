@@ -160,8 +160,8 @@ func checkSettings(s Settings, problems *settingsProblems) {
 	people := checkPeopleSettings(s.People, problems)
 	checkOnCallScheduleSettings(s.OnCallSchedule, people, problems)
 	checkAlertSourcesSettings(s.AlertSources, problems)
-	if s.WeeklyReport != nil {
-		checkWeeklyReportSettings(*s.WeeklyReport, problems)
+	if s.SystemSummary != nil {
+		checkSystemSummarySettings(*s.SystemSummary, problems)
 	}
 }
 

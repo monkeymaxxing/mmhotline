@@ -77,7 +77,7 @@ func settingsWithEverySecret(t *testing.T, broken bool) string {
 		`cloudflare_api_token: "example-cloudflare-workers-token"`, "cloudflare_api_token: "+text("cloudflare"),
 		`r2_access_key_id: "0123456789abcdef0123456789abcdef"`, "r2_access_key_id: "+text("r2key"),
 		`r2_secret_access_key: "example-r2-secret-access-key"`, "r2_secret_access_key: "+text("r2secret"),
-		`signing_secrets: ["`+exampleMonitoringSecret+`"]`, `signing_secrets: ["`+signingSecret+`"]`) + "\nweekly_report:\n  weekday: 1\n  hour: 9\n  minute: 0\n"
+		`signing_secrets: ["`+exampleMonitoringSecret+`"]`, `signing_secrets: ["`+signingSecret+`"]`) + "\nsystem_summary:\n  every_days: 7\n  weekday: 1\n  hour: 9\n  minute: 0\n"
 }
 
 // secretKeyPaths walks the settings and returns the key path of every

@@ -87,7 +87,7 @@ type App struct {
 	// reviewWebhookHTTPClient overrides publicInternetClient(false, timeout)
 	// in tests so httptest servers can be used without weakening URL rules.
 	reviewWebhookHTTPClient func(timeout time.Duration) *http.Client
-	weeklyReports           weeklyReportRuntime
+	systemSummaries         systemSummaryRuntime
 }
 
 func New(store *Store) *App {

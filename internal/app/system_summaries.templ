@@ -2,7 +2,7 @@ package app
 
 import "strconv"
 
-templ weeklyReportsListBody(frame pageFrame, data weeklyReportsListPageData) {
+templ systemSummariesListBody(frame pageFrame, data systemSummariesListPageData) {
 	<div class="stack">
 		<section class="panel">
 			<div class="panel-head">
@@ -11,9 +11,9 @@ templ weeklyReportsListBody(frame pageFrame, data weeklyReportsListPageData) {
 			<div class="panel-body">
 				if data.Schedule != nil {
 					<p>{ data.Schedule.Description(data.Zone) }.</p>
-					<p class="small muted">Delivered to each contact method with Weekly report turned on under <a href="/contact-methods">Contact methods</a>.</p>
+					<p class="small muted">Delivered to each contact method with System summaries turned on under <a href="/contact-methods">Contact methods</a>.</p>
 				} else {
-					<p class="muted">Scheduled weekly reports are off. Add a <code>weekly_report</code> section to the settings file to turn them on.</p>
+					<p class="muted">Scheduled system summaries are off. Add a <code>system_summary</code> section to the settings file to turn them on.</p>
 				}
 			</div>
 		</section>
@@ -50,22 +50,22 @@ templ weeklyReportsListBody(frame pageFrame, data weeklyReportsListPageData) {
 		}
 		<section class="panel">
 			<div class="panel-head">
-				<h2>Recent weekly reports</h2>
+				<h2>Recent summaries</h2>
 			</div>
 			<div class="panel-body">
-				if len(data.Reports) == 0 {
-					<p class="muted small">No weekly reports have been generated yet.</p>
+				if len(data.Summaries) == 0 {
+					<p class="muted small">No system summaries have been generated yet.</p>
 				} else {
 					<ul class="contact-notifications">
-						for _, report := range data.Reports {
+						for _, summary := range data.Summaries {
 							<li>
 								<div class="row spread">
-									<a href={ "/weekly-reports/" + report.ID }><strong>{ report.Title }</strong></a>
-									<time class="faint small">{ frame.Clock(report.CreatedAt) }, { frame.RelativeTime(report.CreatedAt) }</time>
+									<a href={ "/summaries/" + summary.ID }><strong>{ summary.Title }</strong></a>
+									<time class="faint small">{ frame.Clock(summary.CreatedAt) }, { frame.RelativeTime(summary.CreatedAt) }</time>
 								</div>
 								<p class="small faint">
-									Triggered by { report.TriggeredBy }
-									if report.WrittenBy == "triage_agent" {
+									Triggered by { summary.TriggeredBy }
+									if summary.WrittenBy == "triage_agent" {
 										· written by the triage agent
 									} else {
 										· written by MMHotline
@@ -80,7 +80,7 @@ templ weeklyReportsListBody(frame pageFrame, data weeklyReportsListPageData) {
 	</div>
 }
 
-templ linkedReportBlock(lines [][]reportTextPart) {
+templ linkedSummaryBlock(lines [][]summaryTextPart) {
 	<pre class="contact-message">
 		for i, line := range lines {
 			for _, part := range line {
@@ -97,31 +97,31 @@ templ linkedReportBlock(lines [][]reportTextPart) {
 	</pre>
 }
 
-templ weeklyReportDetailBody(frame pageFrame, data weeklyReportDetailPageData) {
+templ systemSummaryDetailBody(frame pageFrame, data systemSummaryDetailPageData) {
 	<div class="stack">
-		<p class="crumbs"><a href="/weekly-reports">All weekly reports</a></p>
+		<p class="crumbs"><a href="/summaries">All summaries</a></p>
 		<section class="panel">
 			<div class="panel-head">
 				<h2>Summary</h2>
-				<span class="faint small">{ frame.Clock(data.Report.CreatedAt) }</span>
+				<span class="faint small">{ frame.Clock(data.Summary.CreatedAt) }</span>
 			</div>
 			<div class="panel-body">
 				<p class="small muted">
-					Covers { frame.Clock(data.Report.PeriodStart) } to { frame.Clock(data.Report.PeriodEnd) }. Triggered by { data.Report.TriggeredBy }.
-					if data.Report.WrittenBy == "triage_agent" {
+					Covers { frame.Clock(data.Summary.PeriodStart) } to { frame.Clock(data.Summary.PeriodEnd) }. Triggered by { data.Summary.TriggeredBy }.
+					if data.Summary.WrittenBy == "triage_agent" {
 						Written by the triage agent.
 					} else {
 						Written directly by MMHotline.
 					}
 				</p>
-				if data.Report.FallbackReason != "" {
-					<p class="small muted">Triage agent fallback: { data.Report.FallbackReason }.</p>
+				if data.Summary.FallbackReason != "" {
+					<p class="small muted">Triage agent fallback: { data.Summary.FallbackReason }.</p>
 				}
-				@linkedReportBlock(data.SummaryLines)
+				@linkedSummaryBlock(data.SummaryLines)
 				if len(data.FactsLines) > 0 {
 					<details class="fold">
 						<summary>Underlying system facts</summary>
-						@linkedReportBlock(data.FactsLines)
+						@linkedSummaryBlock(data.FactsLines)
 					</details>
 				}
 			</div>

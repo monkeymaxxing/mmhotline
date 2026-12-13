@@ -189,7 +189,7 @@ func (a *App) handleTriageAgentProxyConnection(connection net.Conn, counted bool
 		reviewAgent := reviewAgentPurpose(run.purpose) //nolint:nilaway // An empty reason means the checks above found a run.
 		providerOnly := reviewAgent || run.purpose == "weekly_report"
 		err := a.Store.WithTransaction(run.ctx, func(tx *sql.Tx) error {
-			// A review or weekly report needs only its prompt and its model:
+			// A review or system summary needs only its prompt and its model:
 			// it reaches its coding agent's service and nothing else, whatever
 			// the triage agent's internet access.
 			if providerOnly {
@@ -213,7 +213,7 @@ func (a *App) handleTriageAgentProxyConnection(connection net.Conn, counted bool
 		} else if !listed && reviewAgent {
 			reason = fmt.Sprintf("%s is not the review agent's coding agent service, the only host a review reaches.", net.JoinHostPort(host, strconv.Itoa(port)))
 		} else if !listed && run.purpose == "weekly_report" {
-			reason = fmt.Sprintf("%s is not the triage agent's coding agent service, the only host a weekly report run reaches.", net.JoinHostPort(host, strconv.Itoa(port)))
+			reason = fmt.Sprintf("%s is not the triage agent's coding agent service, the only host a system summary run reaches.", net.JoinHostPort(host, strconv.Itoa(port)))
 		} else if !listed && internetAccess != "any_site" {
 			reason = fmt.Sprintf("%s is not a listed host; an administrator can add it to triage_agent.listed_hosts in MMHotline's settings file.", net.JoinHostPort(host, strconv.Itoa(port)))
 		} else {

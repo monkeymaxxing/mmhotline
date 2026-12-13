@@ -12,12 +12,12 @@ import (
 	"mmhotline/internal/app"
 )
 
-func weeklyReportFlags(flags *flag.FlagSet, action string, in *app.WeeklyReportCommandRequest) func() error {
+func systemSummaryFlags(flags *flag.FlagSet, action string, in *app.SystemSummaryCommandRequest) func() error {
 	switch action {
 	case "record":
 		fromStdin := flags.Bool("stdin", false, "read one JSON object with check_id, label, status, summary, and optional expected_every_days from standard input")
 		flags.StringVar(&in.CheckID, "check-id", "", "check identifier (lower-case letters, digits, hyphens, underscores)")
-		flags.StringVar(&in.Label, "label", "", "plain-English check label shown in the weekly report")
+		flags.StringVar(&in.Label, "label", "", "plain-English check label shown in the system summary")
 		flags.StringVar(&in.Status, "status", "", "ok, warn, failed, or skipped")
 		flags.StringVar(&in.Summary, "summary", "", "short one-line summary of the latest outcome")
 		flags.Func("expected-every-days", "days before the check counts as overdue (0 turns overdue checking off; default 8)", func(value string) error {
@@ -36,7 +36,7 @@ func weeklyReportFlags(flags *flag.FlagSet, action string, in *app.WeeklyReportC
 				decoder := json.NewDecoder(io.LimitReader(os.Stdin, 64*1024))
 				decoder.DisallowUnknownFields()
 				if err := decoder.Decode(in); err != nil {
-					return fmt.Errorf("read weekly report check JSON from standard input: %w", err)
+					return fmt.Errorf("read system summary check JSON from standard input: %w", err)
 				}
 				if err := decoder.Decode(new(any)); err != io.EOF {
 					return errors.New("standard input must hold exactly one JSON object")

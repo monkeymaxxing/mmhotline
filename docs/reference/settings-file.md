@@ -69,7 +69,7 @@ The settings file /etc/mmhotline/mmhotline_settings.yml has no problems.
 | Owner and mode | MMHotline refuses a file whose owner is not an allowed owner (`root`), that group or other users can write (any of mode bits `0022`), or that other users can read (mode bit `0004`). The install's choice is owner `root`, group `mmhotline`, mode `0640`, so the `mmhotline` user can read it. Reason: the file decides what MMHotline does, `fleet_view_command` runs as root, and the file holds the team's secrets. `settings check` skips this rule, so a deploy tool can check a copy on a laptop; `settings apply`, `install`, and MMHotline's start apply it. [Installed files](installed-files.md#etcmmhotlinemmhotline_settingsyml) says who sets the owner. |
 | Unknown keys | Refused, so a typo never passes silently. |
 | Required keys | Every top-level key without "optional" below is required. Inside a section that is present, every key is required unless its table says optional. |
-| Defaults | None, except `triage_agent.warn_waits_for_the_agent_minutes` (15), `triage_agent.send_a_message_when_the_agent_starts_looking` (`false`), `triage_agent.most_runs_in_24_hours` (50), `weekly_report` (`weekday: 1`, `hour: 9`, `minute: 0`, `use_triage_agent: true`), `review_webhook.timeout_seconds` (15), and an action kind that `action_kinds` leaves out, which needs a person ([rules_for_running_agent_playbooks](#rules_for_running_agent_playbooks)). Reason: the person or agent who writes the file states every required setting, while optional fields with sensible defaults keep older files working and concise. |
+| Defaults | None, except `triage_agent.warn_waits_for_the_agent_minutes` (15), `triage_agent.send_a_message_when_the_agent_starts_looking` (`false`), `triage_agent.most_runs_in_24_hours` (50), `system_summary` (`every_days: 7`, `weekday: 1`, `hour: 9`, `minute: 0`, `use_triage_agent: true`), `review_webhook.timeout_seconds` (15), and an action kind that `action_kinds` leaves out, which needs a person ([rules_for_running_agent_playbooks](#rules_for_running_agent_playbooks)). Reason: the person or agent who writes the file states every required setting, while optional fields with sensible defaults keep older files working and concise. |
 | Optional sections | Leaving out an optional section, such as `status_page`, turns its feature off. `settings apply` then reports the part as `not set up, because the settings file leaves it out.` |
 | First line | When the first line is a comment, the pages and `settings show` print it next to the file's path. Use it to say how the file is changed, such as `# Managed by MMX from mmhotline_settings.yml in the systems repository`. |
 | Secrets | Values marked secret below never appear in a problem, a page, a log, or command output. A YAML syntax error names only its line. |
@@ -138,14 +138,14 @@ A key path shows each list item by its position from 0, such as
 | `sending_services` | Yes, may be `{}` | [sending_services](#sending_services) |
 | `mmhotline_down_alarm` | Optional | [mmhotline_down_alarm](#mmhotline_down_alarm) |
 | `status_page` | Optional | [status_page](#status_page) |
-| `weekly_report` | Optional | [weekly_report](#weekly_report) |
+| `system_summary` | Optional | [system_summary](#system_summary) |
 
 `settings apply` applies the parts in this order, one line each:
 the four server and sign-in keys together, `team_name`,
 `fleet_view_command`, `people`, `on_call_schedule`,
 `rules_for_running_agent_playbooks`,
 `services_whose_changes_a_person_must_approve`, `alert_sources`, the
-`systems_repository_commits` parts, the triage agent's parts, the MMHotline-down alarm's wake times, `weekly_report`,
+`systems_repository_commits` parts, the triage agent's parts, the MMHotline-down alarm's wake times, `system_summary`,
 `review_agent, review_webhook`, each sending service, `mmhotline_down_alarm`, and
 `status_page`. People apply before the schedule that names them. A part
 that has not changed is not applied again. A part that MMHotline refuses
@@ -887,24 +887,26 @@ ID where it would show its name.
 
 Set up in [Publish a status page](../how-to/publish-a-status-page.md).
 
-## Weekly report
+## System summary
 
-### `weekly_report`
+### `system_summary`
 
-Optional. Leave `weekly_report` out to turn scheduled weekly reports off. When
-present, MMHotline generates a quiet weekly wrap-up in
-`on_call_schedule.time_zone` and delivers it to every non-voice contact method
-that has Weekly report turned on.
+Optional. Leave `system_summary` out to turn scheduled system summaries off.
+When present, MMHotline generates a quiet wrap-up in
+`on_call_schedule.time_zone` covering the last `every_days` days and delivers it
+to every non-voice contact method that has System summaries turned on.
 
 | Key | Required | Default | Values |
 | --- | --- | --- | --- |
-| `weekday` | Optional | `1` | `1` (Monday) through `7` (Sunday) |
+| `every_days` | Optional | `7` | `1` through `365` |
+| `weekday` | Optional | `1` | `1` (Monday) through `7` (Sunday); anchors the day when `every_days` is a multiple of 7, ignored otherwise |
 | `hour` | Optional | `9` | `0` through `23` |
 | `minute` | Optional | `0` | `0` through `59` |
 | `use_triage_agent` | Optional | `true` | `true` or `false` |
 
 ```yaml
-weekly_report:
+system_summary:
+  every_days: 7
   weekday: 1
   hour: 9
   minute: 0
@@ -913,7 +915,7 @@ weekly_report:
 
 When `use_triage_agent` is `true` (the default) and the triage agent is set up,
 MMHotline passes the verified facts snapshot into one read-only triage agent
-run (with `weekly_report_task.md` and `talking_with_the_team.md` from the
+run (with `system_summary_task.md` and `talking_with_the_team.md` from the
 systems repository when present) so the summary is written in plain English.
 If the triage agent is not configured, busy past the deferral window, at its
 run limit, or fails, MMHotline falls back to sending the deterministic facts
@@ -921,6 +923,6 @@ summary directly. Set `use_triage_agent: false` to always write the summary
 directly without calling the triage agent.
 
 External scheduled jobs (such as a weekly database restore drill or maintenance
-job) can record their latest outcome with `mmhotline weekly-report record`.
-MMHotline saves the newest 52 reports at `/weekly-reports`, along with the
+job) can record their latest outcome with `mmhotline system-summary record`.
+MMHotline saves the newest 60 summaries at `/summaries`, along with the
 underlying verified facts snapshot.

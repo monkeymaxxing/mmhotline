@@ -122,7 +122,7 @@ func (a *App) Handler() http.Handler {
 	a.RegisterSlackRoutes(mux)
 	a.RegisterPhoneRoutes(mux)
 	a.RegisterDashboardRoutes(mux)
-	a.RegisterWeeklyReportRoutes(mux)
+	a.RegisterSystemSummaryRoutes(mux)
 	a.RegisterStatusPageRoutes(mux)
 	a.RegisterDownAlarmRoutes(mux)
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/dashboard", http.StatusSeeOther) })

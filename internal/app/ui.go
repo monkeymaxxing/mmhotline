@@ -195,7 +195,7 @@ func pageMenu(m Member, path string, approvalsWaiting int) []menuGroup {
 		}
 	}
 	return []menuGroup{
-		{Links: []menuLink{link("/dashboard", "Dashboard"), link("/alerts", "Alerts"), link("/weekly-reports", "Weekly reports"), approvals, link("/on-call", "On call"), link("/status-page", "Status page")}},
+		{Links: []menuLink{link("/dashboard", "Dashboard"), link("/alerts", "Alerts"), link("/summaries", "Summaries"), approvals, link("/on-call", "On call"), link("/status-page", "Status page")}},
 		{Heading: "Settings", Links: settings, Collapsible: true, Open: settingsOpen},
 		// The On call link marks the on-call page as current.
 		{Heading: "Signed in as " + m.Name, Links: []menuLink{link("/contact-methods", "Contact methods"), {Href: "/on-call#your-availability", Label: "Availability"}}, Footer: true},

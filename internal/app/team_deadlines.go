@@ -149,11 +149,11 @@ func (a *App) readTeamDeadlineFacts(ctx context.Context, now time.Time) (teamDea
 		if err != nil {
 			return err
 		}
-		weeklyReport, err := a.nextWeeklyReportDeadline(ctx, tx, now)
+		systemSummary, err := a.nextSystemSummaryDeadline(ctx, tx, now)
 		if err != nil {
 			return err
 		}
-		facts.nextDeadline = earliest(incident, delivery, coverage, receipt, call, triageSessionEnd, heldWarn, softwareReview, warnedRun, credentials, runLimit, weeklyReport)
+		facts.nextDeadline = earliest(incident, delivery, coverage, receipt, call, triageSessionEnd, heldWarn, softwareReview, warnedRun, credentials, runLimit, systemSummary)
 		return nil
 	})
 	return facts, err

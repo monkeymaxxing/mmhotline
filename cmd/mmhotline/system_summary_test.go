@@ -13,11 +13,11 @@ import (
 	"mmhotline/internal/app"
 )
 
-func TestWeeklyReportCommandEndToEnd(t *testing.T) {
+func TestSystemSummaryCommandEndToEnd(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	socket := filepath.Join(shortSocketDirectory(t), "command.sock")
-	settingsPath := writeTestSettingsFile(t, filepath.Join(dir, "mmhotline_settings.yml"), `team_name: Weekly Team
+	settingsPath := writeTestSettingsFile(t, filepath.Join(dir, "mmhotline_settings.yml"), `team_name: Summary Team
 web_url: https://hotline.example.com
 web_listen_address: 127.0.0.1:0
 alert_intake_listen_address: 127.0.0.1:0
@@ -35,7 +35,8 @@ on_call_schedule:
   first_start_date: "2026-11-02"
   rotation_sign_in_email_addresses: [ana@example.com]
   backup_option: everyone_available
-weekly_report:
+system_summary:
+  every_days: 7
   weekday: 1
   hour: 9
   minute: 0
@@ -45,7 +46,7 @@ services_whose_changes_a_person_must_approve: []
 sending_services: {}
 `)
 
-	if err := app.Setup(t.Context(), dir, "Weekly Team"); err != nil {
+	if err := app.Setup(t.Context(), dir, "Summary Team"); err != nil {
 		t.Fatalf("app.Setup: %v", err)
 	}
 	store, err := app.Open(dir)
@@ -55,9 +56,11 @@ sending_services: {}
 	t.Cleanup(func() { _ = store.Close() })
 	application := app.New(store)
 	application.UseSettingsFile(settingsPath, []uint32{uint32(os.Geteuid())})
-	if _, err := application.LoadSettingsFileAtStart(t.Context()); err != nil {
+	srv, err := application.LoadSettingsFileAtStart(t.Context())
+	if err != nil {
 		t.Fatalf("LoadSettingsFileAtStart: %v", err)
 	}
+	application.WebURL = srv.WebURL
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatalf("listen command socket: %v", err)
@@ -67,7 +70,7 @@ sending_services: {}
 	t.Cleanup(func() { _ = server.Close() })
 
 	// Record a check via --stdin JSON (the exact interface util01 sudoers permits).
-	rec := cliProcess(t, "weekly-report", "record", "--stdin", "--command-socket", socket, "--json")
+	rec := cliProcess(t, "system-summary", "record", "--stdin", "--command-socket", socket, "--json")
 	rec.Stdin = strings.NewReader(`{"check_id":"restore_drill","label":"Restore drill","status":"ok","summary":"Passed in 2m 10s","expected_every_days":8}`)
 	out, err := rec.CombinedOutput()
 	if err != nil {
@@ -79,14 +82,14 @@ sending_services: {}
 	}
 
 	// Unknown JSON field via --stdin is rejected.
-	bad := cliProcess(t, "weekly-report", "record", "--stdin", "--command-socket", socket)
+	bad := cliProcess(t, "system-summary", "record", "--stdin", "--command-socket", socket)
 	bad.Stdin = bytes.NewBufferString(`{"check_id":"x","label":"X","status":"ok","summary":"ok","extra":1}`)
 	if out, err := bad.CombinedOutput(); err == nil {
 		t.Fatalf("expected unknown field refusal, got: %s", out)
 	}
 
 	// Preview prints the recorded check.
-	prevOut, err := cliProcess(t, "weekly-report", "preview", "--command-socket", socket).CombinedOutput()
+	prevOut, err := cliProcess(t, "system-summary", "preview", "--command-socket", socket).CombinedOutput()
 	if err != nil {
 		t.Fatalf("preview: %v\n%s", err, prevOut)
 	}
@@ -94,17 +97,17 @@ sending_services: {}
 		t.Fatalf("preview missing check:\n%s", prevOut)
 	}
 
-	// Send-now saves a report.
-	sendOut, err := cliProcess(t, "weekly-report", "send-now", "--command-socket", socket, "--json").CombinedOutput()
+	// Send-now saves a summary.
+	sendOut, err := cliProcess(t, "system-summary", "send-now", "--command-socket", socket, "--json").CombinedOutput()
 	if err != nil {
 		t.Fatalf("send-now: %v\n%s", err, sendOut)
 	}
-	if !strings.Contains(string(sendOut), `"weekly_report_id"`) {
-		t.Fatalf("send-now output missing weekly_report_id:\n%s", sendOut)
+	if !strings.Contains(string(sendOut), `"system_summary_id"`) || !strings.Contains(string(sendOut), `"system_summary_url"`) {
+		t.Fatalf("send-now output missing system_summary_id or system_summary_url:\n%s", sendOut)
 	}
 
 	// Remove-check deletes it cleanly.
-	if out, err := cliProcess(t, "weekly-report", "remove-check", "--check-id", "restore_drill", "--command-socket", socket).CombinedOutput(); err != nil {
+	if out, err := cliProcess(t, "system-summary", "remove-check", "--check-id", "restore_drill", "--command-socket", socket).CombinedOutput(); err != nil {
 		t.Fatalf("remove-check: %v\n%s", err, out)
 	}
 }

@@ -14,7 +14,7 @@ people start with.
 Every command of these groups takes the common flags: `people`,
 `sending-services`, `triage-agent`, `review-agent`, `agent-playbook-rules`,
 `contact-methods`, `alert-sources`, `schedules`, `status-page`,
-`down-alarm`, `incidents`, `alerts`, `triage-sessions`, `approval-requests`, `commit-reviews`, and `weekly-report`. `settings apply` and
+`down-alarm`, `incidents`, `alerts`, `triage-sessions`, `approval-requests`, `commit-reviews`, and `system-summary`. `settings apply` and
 `settings show` take them too. The exceptions are named in their entries:
 `status-page set-up` and `triage-agent check-preparation` take only
 `--json` and `--help`, and the commands
@@ -420,7 +420,7 @@ before the schedule that names them:
 19. `triage_agent.sos_waits_for_a_server_replacement_minutes`
 20. `triage_agent.software_review_interval_hours`
 21. `mmhotline_down_alarm.wake_the_person_on_call_after_minutes_without_a_check_in, mmhotline_down_alarm.wake_the_backup_after_minutes_without_a_check_in`
-22. `weekly_report`
+22. `system_summary`
 23. `review_agent, review_webhook`
 24. `sending_services.pushover`
 25. `sending_services.twilio`
@@ -3067,27 +3067,27 @@ diff --git a/playbooks/check_disk.yml b/playbooks/check_disk.yml
 | `review_url` | The commit's page under Approvals |
 | `diff`, `diff_truncated` | `show` and `mark-reviewed` only: the diff against each parent, cut after 128 KiB with `diff_truncated` `true` |
 
-## mmhotline weekly-report
+## mmhotline system-summary
 
-Records scheduled job outcomes for the weekly summary, previews the summary, or
+Records scheduled job outcomes for the system summary, previews the summary, or
 sends one right away.
 
 ```sh
-sudo mmhotline weekly-report record --check-id restore_drill --label "Restore drill" --status ok --summary "Passed in 2m 18s, at most 14s writes" --expected-every-days 8
-printf '%s\n' '{"check_id":"restore_drill","label":"Restore drill","status":"ok","summary":"Passed in 2m 18s"}' | sudo mmhotline weekly-report record --stdin
-sudo mmhotline weekly-report remove-check --check-id restore_drill
-sudo mmhotline weekly-report preview
-sudo mmhotline weekly-report send-now
+sudo mmhotline system-summary record --check-id restore_drill --label "Restore drill" --status ok --summary "Passed in 2m 18s, at most 14s writes" --expected-every-days 8
+printf '%s\n' '{"check_id":"restore_drill","label":"Restore drill","status":"ok","summary":"Passed in 2m 18s"}' | sudo mmhotline system-summary record --stdin
+sudo mmhotline system-summary remove-check --check-id restore_drill
+sudo mmhotline system-summary preview
+sudo mmhotline system-summary send-now
 ```
 
 | Action | Flags | Meaning |
 | --- | --- | --- |
 | `record` | `--check-id ID`, `--label LABEL`, `--status ok\|warn\|failed\|skipped`, `--summary TEXT`, `[--expected-every-days N]`, or `--stdin` | Upserts the latest outcome of one scheduled job (`expected_every_days` defaults to `8`; `0` turns overdue flagging off). `--stdin` reads one JSON object with those fields and rejects unknown fields |
 | `remove-check` | `--check-id ID` | Removes a recorded check so disabled jobs are no longer flagged overdue |
-| `preview` | `[--facts-only]` and common flags | Prints the current 7-day weekly report without saving or sending (`--facts-only` skips the triage agent and prints the deterministic facts summary directly) |
-| `send-now` | `[--facts-only]` and common flags | Generates, saves, and queues a weekly report for every contact method with Weekly report enabled (`--facts-only` skips the triage agent) |
+| `preview` | `[--facts-only]` and common flags | Prints the current system summary covering the configured `every_days` period (7 days when unscheduled) without saving or sending (`--facts-only` skips the triage agent and prints the deterministic facts summary directly) |
+| `send-now` | `[--facts-only]` and common flags | Generates, saves, and queues a system summary for every contact method with System summaries enabled (`--facts-only` skips the triage agent) |
 
 `contact-methods add` and `contact-methods change` also accept
-`--receive-weekly-report true|false` on every contact method type except
+`--receive-system-summary true|false` on every contact method type except
 `automated_voice_call` (which refuses `true`). New non-voice contact methods
-default to `receive_weekly_report: true`.
+default to `receive_system_summary: true`.

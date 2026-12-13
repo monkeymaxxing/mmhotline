@@ -104,7 +104,7 @@ var settingsFileParts = append([]settingsFilePart{
 		return a.SetSoftwareReviewInterval(ctx, a.settingsPrincipal(), hours)
 	}},
 	settingsDownAlarmWakeTimesPart,
-	settingsWeeklyReportPart,
+	settingsSystemSummaryPart,
 }, settingsPartsWithAnOutsideTest...)
 
 // settingsServerPart is the keys serve listens and signs in with. They

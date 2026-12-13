@@ -29,7 +29,7 @@ type CommandRequest struct {
 	TriageSessions   TriageSessionsCommandRequest   `json:"triage_sessions"`
 	ApprovalRequests ApprovalRequestsCommandRequest `json:"approval_requests"`
 	CommitReviews    CommitReviewsCommandRequest    `json:"commit_reviews"`
-	WeeklyReport     WeeklyReportCommandRequest     `json:"weekly_report"`
+	SystemSummary    SystemSummaryCommandRequest    `json:"system_summary"`
 }
 
 type CommandResult struct {
@@ -79,9 +79,9 @@ type CommandResult struct {
 	CommitReviews    []CommandCommitReview    `json:"commit_reviews,omitzero"`
 	CommitReview     *CommandCommitReview     `json:"commit_review,omitempty"`
 	// CommitsTheTriageAgentApproved is in commit-reviews list, newest first.
-	CommitsTheTriageAgentApproved []CommandCommitReview      `json:"commits_the_triage_agent_approved,omitzero"`
-	WeeklyReport                  *CommandWeeklyReportResult `json:"weekly_report,omitempty"`
-	WeeklyReportCheck             *WeeklyReportCheck         `json:"weekly_report_check,omitempty"`
+	CommitsTheTriageAgentApproved []CommandCommitReview       `json:"commits_the_triage_agent_approved,omitzero"`
+	SystemSummary                 *CommandSystemSummaryResult `json:"system_summary,omitempty"`
+	SystemSummaryCheck            *SystemSummaryCheck         `json:"system_summary_check,omitempty"`
 }
 
 // CommandHandler must only be served after checking Unix peer credentials.
@@ -147,8 +147,8 @@ func (a *App) CommandHandler() http.Handler {
 			err = a.approvalRequestsCommand(r.Context(), principal, request.Action, request.ApprovalRequests, &result)
 		case "commit-reviews":
 			err = a.commitReviewsCommand(r.Context(), principal, request.Action, request.CommitReviews, &result)
-		case "weekly-report":
-			err = a.weeklyReportCommand(r.Context(), principal, request.Action, request.WeeklyReport, &result)
+		case "system-summary":
+			err = a.systemSummaryCommand(r.Context(), principal, request.Action, request.SystemSummary, &result)
 		default:
 			err = ErrNotFound
 		}
@@ -213,7 +213,7 @@ func (r CommandResult) Text() string {
 				test += ": " + c.LastTestMessage.DeliveryStateExplanation
 			}
 		}
-		lines = append(lines, fmt.Sprintf("Contact method %s belongs to %s.\nContact method type: %s. Sends to: %s. Alert severities: %s.\nSend while unavailable or muted: %t. Weekly report: %t. Last test message: %s.", c.ContactMethodID, owner, c.ContactMethodType, c.SendsTo, strings.Join(c.AlertSeverities, ","), c.SendWhileUnavailableOrMuted, c.ReceiveWeeklyReport, test))
+		lines = append(lines, fmt.Sprintf("Contact method %s belongs to %s.\nContact method type: %s. Sends to: %s. Alert severities: %s.\nSend while unavailable or muted: %t. System summaries: %t. Last test message: %s.", c.ContactMethodID, owner, c.ContactMethodType, c.SendsTo, strings.Join(c.AlertSeverities, ","), c.SendWhileUnavailableOrMuted, c.ReceiveSystemSummary, test))
 		if c.PushoverEmergencyTest != nil {
 			lines = append(lines, c.PushoverEmergencyTest.Explanation)
 		}
@@ -319,10 +319,10 @@ func (r CommandResult) Text() string {
 	if r.CommitReview != nil {
 		lines = append(lines, commitReviewText(*r.CommitReview)...)
 	}
-	if r.WeeklyReport != nil {
-		lines = append(lines, r.WeeklyReport.WeeklyReport.Title, "", r.WeeklyReport.WeeklyReport.FullText)
-		if r.WeeklyReport.URL != "" {
-			lines = append(lines, "", "Report URL: "+r.WeeklyReport.URL)
+	if r.SystemSummary != nil {
+		lines = append(lines, r.SystemSummary.SystemSummary.Title, "", r.SystemSummary.SystemSummary.FullText)
+		if r.SystemSummary.URL != "" {
+			lines = append(lines, "", "Summary URL: "+r.SystemSummary.URL)
 		}
 	}
 	lines = append(lines, r.Message)

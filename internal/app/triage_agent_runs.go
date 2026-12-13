@@ -555,8 +555,8 @@ func (a *App) startTriageAgentRun(ctx context.Context, purpose, startedBy string
 			a.finishTriageAgentRun(run, triageagent.Event{Event: "failed", Reason: fmt.Sprintf("The review did not finish within %s.", reviewAgentRunTimeLimit)})
 		})
 	case purpose == "weekly_report":
-		run.timeLimit = time.AfterFunc(weeklyReportRunTimeLimit, func() {
-			a.finishTriageAgentRun(run, triageagent.Event{Event: "failed", Reason: fmt.Sprintf("The weekly report run did not finish within %s.", weeklyReportRunTimeLimit)})
+		run.timeLimit = time.AfterFunc(systemSummaryRunTimeLimit, func() {
+			a.finishTriageAgentRun(run, triageagent.Event{Event: "failed", Reason: fmt.Sprintf("The system summary run did not finish within %s.", systemSummaryRunTimeLimit)})
 		})
 	}
 	a.triageAgent.mu.Unlock()
@@ -830,7 +830,7 @@ func (a *App) finishTriageAgentRun(run *triageAgentActiveRun, event triageagent.
 		if signInCheckPurpose(run.purpose) {
 			event.Reason = signInCheckStoppedForTriageSession
 		} else if run.purpose == "weekly_report" {
-			event.Reason = weeklyReportStoppedForTriageSession
+			event.Reason = systemSummaryStoppedForTriageSession
 		}
 		if run.purpose == "commit_review" {
 			event.Reason = commitReviewStoppedForTriageSession
@@ -987,5 +987,5 @@ func (a *App) CloseTriageAgent() {
 	for _, run := range runs {
 		<-run.done
 	}
-	a.weeklyReports.wg.Wait()
+	a.systemSummaries.wg.Wait()
 }
