@@ -3,10 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"mmhotline/internal/app"
 )
 
 func TestWeeklyReportCommandEndToEnd(t *testing.T) {
@@ -41,20 +45,26 @@ services_whose_changes_a_person_must_approve: []
 sending_services: {}
 `)
 
-	if out, err := cliProcess(t, "setup", "--state-dir", dir, "--settings-file", settingsPath).CombinedOutput(); err != nil {
-		t.Fatalf("setup: %v\n%s", err, out)
+	if err := app.Setup(t.Context(), dir, "Weekly Team"); err != nil {
+		t.Fatalf("app.Setup: %v", err)
 	}
-	serve := cliProcess(t, "serve", "--state-dir", dir, "--settings-file", settingsPath, "--command-socket", socket)
-	if err := serve.Start(); err != nil {
-		t.Fatal(err)
+	store, err := app.Open(dir)
+	if err != nil {
+		t.Fatalf("app.Open: %v", err)
 	}
-	t.Cleanup(func() {
-		_ = serve.Process.Signal(os.Interrupt)
-		_ = serve.Wait()
-	})
-	if err := waitForCommandSocket(t.Context(), socket, "root"); err != nil {
-		t.Fatal(err)
+	t.Cleanup(func() { _ = store.Close() })
+	application := app.New(store)
+	application.UseSettingsFile(settingsPath, []uint32{uint32(os.Geteuid())})
+	if _, err := application.LoadSettingsFileAtStart(t.Context()); err != nil {
+		t.Fatalf("LoadSettingsFileAtStart: %v", err)
 	}
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen command socket: %v", err)
+	}
+	server := &http.Server{Handler: application.CommandHandler()}
+	go server.Serve(listener)
+	t.Cleanup(func() { _ = server.Close() })
 
 	// Record a check via --stdin JSON (the exact interface util01 sudoers permits).
 	rec := cliProcess(t, "weekly-report", "record", "--stdin", "--command-socket", socket, "--json")
