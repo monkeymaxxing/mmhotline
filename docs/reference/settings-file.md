@@ -901,14 +901,26 @@ that has Weekly report turned on.
 | `weekday` | Optional | `1` | `1` (Monday) through `7` (Sunday) |
 | `hour` | Optional | `9` | `0` through `23` |
 | `minute` | Optional | `0` | `0` through `59` |
+| `use_triage_agent` | Optional | `true` | `true` or `false` |
 
 ```yaml
 weekly_report:
   weekday: 1
   hour: 9
   minute: 0
+  use_triage_agent: true
 ```
+
+When `use_triage_agent` is `true` (the default) and the triage agent is set up,
+MMHotline passes the verified facts snapshot into one read-only triage agent
+run (with `weekly_report_task.md` and `talking_with_the_team.md` from the
+systems repository when present) so the summary is written in plain English.
+If the triage agent is not configured, busy past the deferral window, at its
+run limit, or fails, MMHotline falls back to sending the deterministic facts
+summary directly. Set `use_triage_agent: false` to always write the summary
+directly without calling the triage agent.
 
 External scheduled jobs (such as a weekly database restore drill or maintenance
 job) can record their latest outcome with `mmhotline weekly-report record`.
-MMHotline saves the newest 52 reports at `/weekly-reports`.
+MMHotline saves the newest 52 reports at `/weekly-reports`, along with the
+underlying verified facts snapshot.

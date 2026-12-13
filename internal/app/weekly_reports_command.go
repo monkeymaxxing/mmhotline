@@ -12,6 +12,7 @@ type WeeklyReportCommandRequest struct {
 	Status            string `json:"status,omitempty"`
 	Summary           string `json:"summary,omitempty"`
 	ExpectedEveryDays *int   `json:"expected_every_days,omitempty"`
+	FactsOnly         bool   `json:"facts_only,omitempty"`
 }
 
 // CommandWeeklyReportResult is returned by weekly-report preview and send-now.
@@ -45,27 +46,26 @@ func (a *App) weeklyReportCommand(ctx context.Context, p Principal, action strin
 		result.Message = fmt.Sprintf("Removed weekly report check %s.", request.CheckID)
 		return nil
 	case "preview":
-		report, err := a.PreviewWeeklyReport(ctx, p)
+		report, err := a.PreviewWeeklyReport(ctx, p, request.FactsOnly)
 		if err != nil {
 			return err
 		}
-		result.WeeklyReport = &CommandWeeklyReportResult{WeeklyReport: report}
+		result.WeeklyReport = &CommandWeeklyReportResult{
+			WeeklyReport: report,
+			URL:          weeklyReportPageLink(a.WebURL, "/weekly-reports"),
+		}
 		result.Message = "Previewed weekly report (nothing saved or sent)."
 		return nil
 	case "send-now":
-		report, queued, err := a.SendWeeklyReportNow(ctx, p)
+		report, queued, err := a.SendWeeklyReportNow(ctx, p, request.FactsOnly)
 		if err != nil {
 			return err
-		}
-		reportURL := ""
-		if a.WebURL != "" {
-			reportURL = a.WebURL + "/weekly-reports/" + report.ID
 		}
 		result.WeeklyReport = &CommandWeeklyReportResult{
 			WeeklyReport:   report,
 			QueuedCount:    queued,
 			WeeklyReportID: report.ID,
-			URL:            reportURL,
+			URL:            weeklyReportPageLink(a.WebURL, "/weekly-reports/"+report.ID),
 		}
 		result.Message = fmt.Sprintf("Weekly report saved and queued for %s.", countedNoun(queued, "contact method", "contact methods"))
 		return nil

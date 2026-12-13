@@ -250,8 +250,27 @@ func (c *SlackMessageContactMethodType) Send(ctx context.Context, m ContactMetho
 	if json.Unmarshal([]byte(m.Settings), &settings) != nil || !slackIDPattern.MatchString(settings.SlackWorkspaceID) || !slackIDPattern.MatchString(settings.SlackConversationID) || c.BotToken == "" || settings.SlackWorkspaceID != c.WorkspaceID {
 		return DeliveryResult{State: "failed", Diagnostic: "Not sent: the Slack settings are incomplete"}
 	}
-	text := truncateRunes(fitChatMessage(m.Text, m.AlertMessage, func(s string) bool { return utf8.RuneCountInString(s) <= slackMaximumSectionRunes }), slackMaximumSectionRunes)
-	message := slackMessage{Text: slackEscape(text), Blocks: []slackBlock{{Type: "section", Text: &slackText{Type: "plain_text", Text: text}}}}
+	var message slackMessage
+	if m.Purpose == "weekly_report" && utf8.RuneCountInString(m.Text) > slackMaximumSectionRunes {
+		reportURL := ""
+		bodyText := m.Text
+		if m.WeeklyReportID != "" && m.PublicURL != "" {
+			reportURL = strings.TrimRight(m.PublicURL, "/") + "/weekly-reports/" + m.WeeklyReportID
+			bodyText = strings.TrimSuffix(bodyText, "\n\n"+reportURL)
+		}
+		chunks := splitWeeklyReportMessage(bodyText, slackMaximumSectionRunes, 10, utf8.RuneCountInString)
+		blocks := make([]slackBlock, 0, len(chunks)+1)
+		for _, chunk := range chunks {
+			blocks = append(blocks, slackBlock{Type: "section", Text: &slackText{Type: "plain_text", Text: chunk}})
+		}
+		if reportURL != "" {
+			blocks = append(blocks, slackBlock{Type: "section", Text: &slackText{Type: "plain_text", Text: reportURL}})
+		}
+		message = slackMessage{Text: slackEscape(chunks[0]), Blocks: blocks}
+	} else {
+		text := truncateRunes(fitChatMessage(m.Text, m.AlertMessage, func(s string) bool { return utf8.RuneCountInString(s) <= slackMaximumSectionRunes }), slackMaximumSectionRunes)
+		message = slackMessage{Text: slackEscape(text), Blocks: []slackBlock{{Type: "section", Text: &slackText{Type: "plain_text", Text: text}}}}
+	}
 	if m.ClaimButtons {
 		message.Blocks = append(message.Blocks, slackBlock{Type: "actions", BlockID: "mmhotline_incident_actions", Elements: []slackElement{
 			{Type: "button", Text: plainSlackText("Claim this incident (assign it to me)"), ActionID: slackClaimActionID, Value: c.buttonValue(slackClaimAction, m.DeliveryID), Style: "primary"},

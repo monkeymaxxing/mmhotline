@@ -87,6 +87,7 @@ type App struct {
 	// reviewWebhookHTTPClient overrides publicInternetClient(false, timeout)
 	// in tests so httptest servers can be used without weakening URL rules.
 	reviewWebhookHTTPClient func(timeout time.Duration) *http.Client
+	weeklyReports           weeklyReportRuntime
 }
 
 func New(store *Store) *App {
@@ -260,6 +261,8 @@ var databaseFormatUpgrades = []func(*sql.Tx) error{
 	addReviewWebhookSetup,
 	// Format 8: weekly reports, recorded scheduled checks, and per-contact-method weekly report opt-in.
 	addWeeklyReports,
+	// Format 9: triage-agent-written weekly reports (adds 'weekly_report' purpose to triage_agent_runs and metadata columns to weekly_reports).
+	upgradeWeeklyReportsForTriageAgent,
 }
 
 // currentDatabaseFormat is the format Setup creates and Open upgrades to.
@@ -280,6 +283,14 @@ func upgradeDatabaseFormat(db *sql.DB) error {
 	case format > currentDatabaseFormat():
 		return fmt.Errorf("mmhotline.db has database format %d, and this program knows formats up to %d: a newer release wrote it, so install that release or a newer one", format, currentDatabaseFormat())
 	}
+	if format < currentDatabaseFormat() {
+		// Rebuilding a table to widen a CHECK constraint requires foreign_keys
+		// to be off outside the transaction; restore and verify afterwards.
+		if _, err := db.Exec(`PRAGMA foreign_keys=OFF`); err != nil {
+			return fmt.Errorf("disable foreign keys for upgrade: %w", err)
+		}
+		defer db.Exec(`PRAGMA foreign_keys=ON`)
+	}
 	for ; format < currentDatabaseFormat(); format++ {
 		tx, err := db.Begin()
 		if err != nil {
@@ -295,6 +306,20 @@ func upgradeDatabaseFormat(db *sql.DB) error {
 			tx.Rollback()
 			return fmt.Errorf("upgrade the database from format %d to %d: %w", format, format+1, err)
 		}
+	}
+	if _, err := db.Exec(`PRAGMA foreign_keys=ON`); err != nil {
+		return fmt.Errorf("re-enable foreign keys after upgrade: %w", err)
+	}
+	rows, err := db.Query(`PRAGMA foreign_key_check`)
+	if err != nil {
+		return fmt.Errorf("check foreign keys after upgrade: %w", err)
+	}
+	hasViolation := rows.Next()
+	if closeErr := rows.Close(); closeErr != nil {
+		return fmt.Errorf("close foreign key check: %w", closeErr)
+	}
+	if hasViolation {
+		return errors.New("foreign key check failed after database upgrade")
 	}
 	return nil
 }

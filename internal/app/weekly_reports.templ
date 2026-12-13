@@ -63,7 +63,14 @@ templ weeklyReportsListBody(frame pageFrame, data weeklyReportsListPageData) {
 									<a href={ "/weekly-reports/" + report.ID }><strong>{ report.Title }</strong></a>
 									<time class="faint small">{ frame.Clock(report.CreatedAt) }, { frame.RelativeTime(report.CreatedAt) }</time>
 								</div>
-								<p class="small faint">Triggered by { report.TriggeredBy }</p>
+								<p class="small faint">
+									Triggered by { report.TriggeredBy }
+									if report.WrittenBy == "triage_agent" {
+										· written by the triage agent
+									} else {
+										· written by MMHotline
+									}
+								</p>
 							</li>
 						}
 					</ul>
@@ -71,6 +78,23 @@ templ weeklyReportsListBody(frame pageFrame, data weeklyReportsListPageData) {
 			</div>
 		</section>
 	</div>
+}
+
+templ linkedReportBlock(lines [][]reportTextPart) {
+	<pre class="contact-message">
+		for i, line := range lines {
+			for _, part := range line {
+				if part.URL != "" {
+					<a href={ templ.SafeURL(part.URL) }>{ part.Text }</a>
+				} else {
+					{ part.Text }
+				}
+			}
+			if i+1 < len(lines) {
+				{ "\n" }
+			}
+		}
+	</pre>
 }
 
 templ weeklyReportDetailBody(frame pageFrame, data weeklyReportDetailPageData) {
@@ -82,8 +106,24 @@ templ weeklyReportDetailBody(frame pageFrame, data weeklyReportDetailPageData) {
 				<span class="faint small">{ frame.Clock(data.Report.CreatedAt) }</span>
 			</div>
 			<div class="panel-body">
-				<p class="small muted">Covers { frame.Clock(data.Report.PeriodStart) } to { frame.Clock(data.Report.PeriodEnd) }. Triggered by { data.Report.TriggeredBy }.</p>
-				<pre class="contact-message">{ data.Report.FullText }</pre>
+				<p class="small muted">
+					Covers { frame.Clock(data.Report.PeriodStart) } to { frame.Clock(data.Report.PeriodEnd) }. Triggered by { data.Report.TriggeredBy }.
+					if data.Report.WrittenBy == "triage_agent" {
+						Written by the triage agent.
+					} else {
+						Written directly by MMHotline.
+					}
+				</p>
+				if data.Report.FallbackReason != "" {
+					<p class="small muted">Triage agent fallback: { data.Report.FallbackReason }.</p>
+				}
+				@linkedReportBlock(data.SummaryLines)
+				if len(data.FactsLines) > 0 {
+					<details class="fold">
+						<summary>Underlying system facts</summary>
+						@linkedReportBlock(data.FactsLines)
+					</details>
+				}
 			</div>
 		</section>
 		<section class="panel">

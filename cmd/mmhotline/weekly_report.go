@@ -64,6 +64,9 @@ func weeklyReportFlags(flags *flag.FlagSet, action string, in *app.WeeklyReportC
 			}
 			return nil
 		}
+	case "preview", "send-now":
+		flags.BoolVar(&in.FactsOnly, "facts-only", false, "write the deterministic facts summary directly without calling the triage agent")
+		return func() error { return nil }
 	default:
 		return func() error { return nil }
 	}

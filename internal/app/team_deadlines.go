@@ -149,7 +149,7 @@ func (a *App) readTeamDeadlineFacts(ctx context.Context, now time.Time) (teamDea
 		if err != nil {
 			return err
 		}
-		weeklyReport, err := nextWeeklyReportDeadline(ctx, tx, now)
+		weeklyReport, err := a.nextWeeklyReportDeadline(ctx, tx, now)
 		if err != nil {
 			return err
 		}

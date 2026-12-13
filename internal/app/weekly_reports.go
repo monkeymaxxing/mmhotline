@@ -11,12 +11,33 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
+
+	"mmhotline/internal/triageagent"
 )
 
-const weeklyReportSchema = `
+const triageAgentRunsTableColumns = ` id TEXT PRIMARY KEY, purpose TEXT NOT NULL CHECK(purpose IN ('setup_test','sign_in_check','triage_session','software_review','commit_review','review_agent_setup_test','review_agent_sign_in_check','playbook_review','weekly_report')),
+ coding_agent TEXT NOT NULL, credential_type TEXT NOT NULL, coding_agent_session_id TEXT NOT NULL DEFAULT '',
+ state TEXT NOT NULL CHECK(state IN ('running','finished','stopped','failed')),
+ started_at INTEGER NOT NULL, started_by TEXT NOT NULL, ended_at INTEGER NOT NULL DEFAULT 0,
+ answer TEXT NOT NULL DEFAULT '', failure_reason TEXT NOT NULL DEFAULT '', cost_in_us_dollars REAL,
+ input_tokens INTEGER NOT NULL DEFAULT 0, cached_input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+ coding_agent_session_total_cost_in_us_dollars REAL,
+ coding_agent_session_total_input_tokens INTEGER NOT NULL DEFAULT 0,
+ coding_agent_session_total_cached_input_tokens INTEGER NOT NULL DEFAULT 0,
+ coding_agent_session_total_output_tokens INTEGER NOT NULL DEFAULT 0,
+ triage_session_id TEXT NOT NULL DEFAULT '',
+ inventory_servers_not_listed_because TEXT NOT NULL DEFAULT '',
+ vendor_page_hosts_not_listed_because TEXT NOT NULL DEFAULT '',
+ ` + runEndCauseColumn
+
+const triageAgentRunsColumnNames = `id,purpose,coding_agent,credential_type,coding_agent_session_id,state,started_at,started_by,ended_at,answer,failure_reason,cost_in_us_dollars,input_tokens,cached_input_tokens,output_tokens,coding_agent_session_total_cost_in_us_dollars,coding_agent_session_total_input_tokens,coding_agent_session_total_cached_input_tokens,coding_agent_session_total_output_tokens,triage_session_id,inventory_servers_not_listed_because,vendor_page_hosts_not_listed_because,end_cause`
+
+const weeklyReportSchemaFormat8 = `
 CREATE TABLE weekly_report_checks (
  check_id TEXT PRIMARY KEY,
  label TEXT NOT NULL,
@@ -41,20 +62,72 @@ CREATE UNIQUE INDEX weekly_reports_schedule_slot ON weekly_reports(schedule_slot
 CREATE INDEX weekly_reports_created_at ON weekly_reports(created_at DESC);
 `
 
+const weeklyReportSchema = `
+CREATE TABLE weekly_report_checks (
+ check_id TEXT PRIMARY KEY,
+ label TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('ok','warn','failed','skipped')),
+ summary TEXT NOT NULL,
+ expected_every_days INTEGER NOT NULL DEFAULT 8,
+ recorded_at INTEGER NOT NULL,
+ recorded_by TEXT NOT NULL
+);
+CREATE TABLE weekly_reports (
+ id TEXT PRIMARY KEY,
+ schedule_slot TEXT NOT NULL DEFAULT '',
+ period_start INTEGER NOT NULL,
+ period_end INTEGER NOT NULL,
+ created_at INTEGER NOT NULL,
+ triggered_by TEXT NOT NULL,
+ title TEXT NOT NULL,
+ full_text TEXT NOT NULL,
+ short_text TEXT NOT NULL,
+ facts_text TEXT NOT NULL DEFAULT '',
+ written_by TEXT NOT NULL DEFAULT 'mmhotline',
+ triage_run_id TEXT NOT NULL DEFAULT '',
+ fallback_reason TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX weekly_reports_schedule_slot ON weekly_reports(schedule_slot) WHERE schedule_slot != '';
+CREATE INDEX weekly_reports_created_at ON weekly_reports(created_at DESC);
+`
+
 const (
-	weeklyReportPartName            = "weekly_report"
-	defaultWeeklyReportWeekday      = 1 // Monday (ISO 1=Monday..7=Sunday)
-	defaultWeeklyReportHour         = 9
-	defaultWeeklyReportMinute       = 0
-	defaultWeeklyReportExpectedDays = 8
-	maxWeeklyReportChecks           = 100
-	maxWeeklyReportsRetained        = 52
-	weeklyReportMissWindow          = 24 * time.Hour
-	weeklyReportShortMaxRunes       = 900
-	openSoftwareFindingsMaxBytes    = 64 * 1024
+	weeklyReportPartName                = "weekly_report"
+	weeklyReportTaskFile                = "weekly_report_task.md"
+	weeklyReportTalkingRulesFile        = "talking_with_the_team.md"
+	defaultWeeklyReportWeekday          = 1 // Monday (ISO 1=Monday..7=Sunday)
+	defaultWeeklyReportHour             = 9
+	defaultWeeklyReportMinute           = 0
+	defaultWeeklyReportExpectedDays     = 8
+	maxWeeklyReportChecks               = 100
+	maxWeeklyReportsRetained            = 52
+	weeklyReportMissWindow              = 24 * time.Hour
+	weeklyReportTriageDeferLimit        = 30 * time.Minute
+	weeklyReportPushoverPartMaxRunes    = 960
+	weeklyReportPushoverMaxParts        = 4
+	weeklyReportTelegramMaxParts        = 4
+	weeklyReportMaxAnswerRunes          = 16000
+	weeklyReportPromptFileMaxBytes      = 32 * 1024
+	openSoftwareFindingsMaxBytes        = 64 * 1024
+	weeklyReportStoppedForTriageSession = "MMHotline stopped the weekly report run because a triage session needed the agent."
 )
 
-var weeklyReportCheckIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+var (
+	weeklyReportCheckIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	// weeklyReportRunTimeLimit bounds one triage-agent weekly report run so a
+	// hung model call falls back to MMHotline's deterministic facts summary.
+	weeklyReportRunTimeLimit = 5 * time.Minute
+)
+
+// weeklyReportRuntime guards background weekly report generation so it runs
+// off the main scheduler loop without overlapping itself or blocking fallback.
+type weeklyReportRuntime struct {
+	mu            sync.Mutex
+	inFlight      bool
+	deferredSlot  string
+	deferredSince time.Time
+	wg            sync.WaitGroup
+}
 
 // addWeeklyReports is database format 8: adds weekly report opt-in on contact
 // methods, weekly_report_id on deliveries, and the weekly_report_checks and
@@ -65,7 +138,29 @@ func addWeeklyReports(tx *sql.Tx) error {
 		`ALTER TABLE contact_methods ADD COLUMN receive_weekly_report INTEGER NOT NULL DEFAULT 0`,
 		`UPDATE contact_methods SET receive_weekly_report=1 WHERE contact_method_type != 'automated_voice_call'`,
 		`ALTER TABLE deliveries ADD COLUMN weekly_report_id TEXT NOT NULL DEFAULT ''`,
-		weeklyReportSchema,
+		weeklyReportSchemaFormat8,
+	} {
+		if _, err := tx.Exec(statement); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// upgradeWeeklyReportsForTriageAgent is database format 9: widens
+// triage_agent_runs.purpose to allow 'weekly_report' and adds writer metadata
+// columns to weekly_reports.
+func upgradeWeeklyReportsForTriageAgent(tx *sql.Tx) error {
+	for _, statement := range []string{
+		`CREATE TABLE triage_agent_runs_new (` + triageAgentRunsTableColumns + `)`,
+		`INSERT INTO triage_agent_runs_new(` + triageAgentRunsColumnNames + `) SELECT ` + triageAgentRunsColumnNames + ` FROM triage_agent_runs`,
+		`DROP TABLE triage_agent_runs`,
+		`ALTER TABLE triage_agent_runs_new RENAME TO triage_agent_runs`,
+		triageAgentRunsStartedAtIndex,
+		`ALTER TABLE weekly_reports ADD COLUMN facts_text TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE weekly_reports ADD COLUMN written_by TEXT NOT NULL DEFAULT 'mmhotline'`,
+		`ALTER TABLE weekly_reports ADD COLUMN triage_run_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE weekly_reports ADD COLUMN fallback_reason TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := tx.Exec(statement); err != nil {
 			return err
@@ -77,9 +172,10 @@ func addWeeklyReports(tx *sql.Tx) error {
 // WeeklyReportSchedule is the normalized weekly report schedule kept in
 // settings_file_parts. Weekday uses 1 (Monday) through 7 (Sunday).
 type WeeklyReportSchedule struct {
-	Weekday int `json:"weekday"`
-	Hour    int `json:"hour"`
-	Minute  int `json:"minute"`
+	Weekday        int  `json:"weekday"`
+	Hour           int  `json:"hour"`
+	Minute         int  `json:"minute"`
+	UseTriageAgent bool `json:"use_triage_agent"`
 }
 
 func (s WeeklyReportSchedule) Description(zone *time.Location) string {
@@ -88,7 +184,11 @@ func (s WeeklyReportSchedule) Description(zone *time.Location) string {
 	if zone != nil {
 		tz = zone.String()
 	}
-	return fmt.Sprintf("Every %s at %02d:%02d (%s)", weekday, s.Hour, s.Minute, tz)
+	writer := "written by the triage agent when set up"
+	if !s.UseTriageAgent {
+		writer = "written directly by MMHotline"
+	}
+	return fmt.Sprintf("Every %s at %02d:%02d (%s), %s", weekday, s.Hour, s.Minute, tz, writer)
 }
 
 func normalizedWeeklyReportSettings(s *SettingsWeeklyReport) *WeeklyReportSchedule {
@@ -96,9 +196,10 @@ func normalizedWeeklyReportSettings(s *SettingsWeeklyReport) *WeeklyReportSchedu
 		return nil
 	}
 	out := &WeeklyReportSchedule{
-		Weekday: defaultWeeklyReportWeekday,
-		Hour:    defaultWeeklyReportHour,
-		Minute:  defaultWeeklyReportMinute,
+		Weekday:        defaultWeeklyReportWeekday,
+		Hour:           defaultWeeklyReportHour,
+		Minute:         defaultWeeklyReportMinute,
+		UseTriageAgent: true,
 	}
 	if s.Weekday != nil {
 		out.Weekday = *s.Weekday
@@ -108,6 +209,9 @@ func normalizedWeeklyReportSettings(s *SettingsWeeklyReport) *WeeklyReportSchedu
 	}
 	if s.Minute != nil {
 		out.Minute = *s.Minute
+	}
+	if s.UseTriageAgent != nil {
+		out.UseTriageAgent = *s.UseTriageAgent
 	}
 	return out
 }
@@ -145,9 +249,23 @@ func readAppliedWeeklyReportSchedule(ctx context.Context, tx rowQuerier) (Weekly
 	if err != nil {
 		return WeeklyReportSchedule{}, time.Time{}, false, err
 	}
-	var schedule WeeklyReportSchedule
-	if err = json.Unmarshal([]byte(values), &schedule); err != nil {
+	var raw struct {
+		Weekday        int   `json:"weekday"`
+		Hour           int   `json:"hour"`
+		Minute         int   `json:"minute"`
+		UseTriageAgent *bool `json:"use_triage_agent"`
+	}
+	if err = json.Unmarshal([]byte(values), &raw); err != nil {
 		return WeeklyReportSchedule{}, time.Time{}, false, err
+	}
+	schedule := WeeklyReportSchedule{
+		Weekday:        raw.Weekday,
+		Hour:           raw.Hour,
+		Minute:         raw.Minute,
+		UseTriageAgent: true,
+	}
+	if raw.UseTriageAgent != nil {
+		schedule.UseTriageAgent = *raw.UseTriageAgent
 	}
 	if schedule.Weekday < 1 || schedule.Weekday > 7 {
 		schedule.Weekday = defaultWeeklyReportWeekday
@@ -162,60 +280,95 @@ func isoWeekdayToTimeWeekday(isoWeekday int) time.Weekday {
 	return time.Weekday(isoWeekday)
 }
 
-// weeklyReportSlots returns the latest scheduled occurrence at or before now
-// and the next occurrence strictly after now, in UTC, respecting calendar days
-// in zone across daylight saving changes.
-func weeklyReportSlots(s WeeklyReportSchedule, zone *time.Location, now time.Time) (latest, next time.Time) {
+// weeklyReportSlotAt returns the scheduled weekly report slot for the week
+// containing or immediately preceding now in zone, plus the next slot after now.
+func weeklyReportSlotTimes(now time.Time, zone *time.Location, schedule WeeklyReportSchedule) (latestPast, nextFuture time.Time) {
 	if zone == nil {
 		zone = time.UTC
 	}
 	localNow := now.In(zone)
-	targetWeekday := isoWeekdayToTimeWeekday(s.Weekday)
-	diff := int(localNow.Weekday()) - int(targetWeekday)
-	if diff < 0 {
-		diff += 7
-	}
-	candidate := time.Date(localNow.Year(), localNow.Month(), localNow.Day()-diff, s.Hour, s.Minute, 0, 0, zone)
+	targetWeekday := isoWeekdayToTimeWeekday(schedule.Weekday)
+	daysSince := (int(localNow.Weekday()) - int(targetWeekday) + 7) % 7
+	candidateDate := localNow.AddDate(0, 0, -daysSince)
+	candidate := time.Date(candidateDate.Year(), candidateDate.Month(), candidateDate.Day(), schedule.Hour, schedule.Minute, 0, 0, zone)
 	if candidate.After(localNow) {
-		prev := candidate.AddDate(0, 0, -7)
-		latestLocal := time.Date(prev.Year(), prev.Month(), prev.Day(), s.Hour, s.Minute, 0, 0, zone)
-		return latestLocal.UTC(), candidate.UTC()
+		latestPast = candidate.AddDate(0, 0, -7).UTC()
+		nextFuture = candidate.UTC()
+		return latestPast, nextFuture
 	}
-	nextDate := candidate.AddDate(0, 0, 7)
-	nextLocal := time.Date(nextDate.Year(), nextDate.Month(), nextDate.Day(), s.Hour, s.Minute, 0, 0, zone)
-	return candidate.UTC(), nextLocal.UTC()
+	latestPast = candidate.UTC()
+	nextFuture = candidate.AddDate(0, 0, 7).UTC()
+	return latestPast, nextFuture
 }
 
-func weeklyReportSlotDue(ctx context.Context, tx *sql.Tx, now time.Time) (slot time.Time, due bool, nextDeadline time.Time, err error) {
-	schedule, enabledAt, enabled, err := readAppliedWeeklyReportSchedule(ctx, tx)
+// weeklyReportSlotDue checks whether a scheduled weekly report slot is due as
+// of now and has not yet been generated. Returns (slot, true, nextCheck, schedule, nil)
+// when due, or (zero, false, nextFuture, schedule, nil) when waiting for the next slot.
+func weeklyReportSlotDue(ctx context.Context, tx *sql.Tx, now time.Time) (slot time.Time, due bool, next time.Time, schedule WeeklyReportSchedule, err error) {
+	var appliedAt time.Time
+	var enabled bool
+	schedule, appliedAt, enabled, err = readAppliedWeeklyReportSchedule(ctx, tx)
 	if err != nil || !enabled {
-		return time.Time{}, false, time.Time{}, err
+		return time.Time{}, false, time.Time{}, WeeklyReportSchedule{}, err
 	}
 	zone, err := teamTimeZone(ctx, tx)
 	if err != nil {
-		return time.Time{}, false, time.Time{}, err
+		return time.Time{}, false, time.Time{}, WeeklyReportSchedule{}, err
 	}
-	latest, next := weeklyReportSlots(schedule, zone, now)
-	if !latest.Before(enabledAt) && now.Sub(latest) <= weeklyReportMissWindow {
-		slotKey := latest.UTC().Format(time.RFC3339)
-		var existing int
-		if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM weekly_reports WHERE schedule_slot=?`, slotKey).Scan(&existing); err != nil {
-			return time.Time{}, false, time.Time{}, err
-		}
-		if existing == 0 {
-			return latest, true, latest, nil
-		}
+	latestPast, nextFuture := weeklyReportSlotTimes(now, zone, schedule)
+	// Never retroactively send a slot from before the schedule was enabled or
+	// older than the 24-hour miss window.
+	if latestPast.Before(appliedAt) || now.Sub(latestPast) > weeklyReportMissWindow {
+		return time.Time{}, false, nextFuture, schedule, nil
 	}
-	return time.Time{}, false, next, nil
+	slotKey := latestPast.UTC().Format(time.RFC3339)
+	var exists int
+	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM weekly_reports WHERE schedule_slot=?`, slotKey).Scan(&exists); err != nil {
+		return time.Time{}, false, time.Time{}, WeeklyReportSchedule{}, err
+	}
+	if exists > 0 {
+		return time.Time{}, false, nextFuture, schedule, nil
+	}
+	return latestPast, true, latestPast, schedule, nil
 }
 
-func nextWeeklyReportDeadline(ctx context.Context, tx *sql.Tx, now time.Time) (time.Time, error) {
-	_, _, next, err := weeklyReportSlotDue(ctx, tx, now)
-	return next, err
+func (a *App) triageRunBusy() bool {
+	a.triageAgent.mu.Lock()
+	defer a.triageAgent.mu.Unlock()
+	return a.triageAgent.activeRun != nil || a.triageAgent.backgroundRunStarting || a.triageAgent.triageSessionWaitsForTheRun
 }
 
-// WeeklyReportCheck is the latest recorded outcome of one scheduled job or
-// check that reports into MMHotline's weekly report.
+func (a *App) nextWeeklyReportDeadline(ctx context.Context, tx *sql.Tx, now time.Time) (time.Time, error) {
+	slot, due, next, sched, err := weeklyReportSlotDue(ctx, tx, now)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !due {
+		return next, nil
+	}
+	slotKey := slot.UTC().Format(time.RFC3339)
+	a.weeklyReports.mu.Lock()
+	inFlight := a.weeklyReports.inFlight
+	deferredSlot := a.weeklyReports.deferredSlot
+	deferredSince := a.weeklyReports.deferredSince
+	a.weeklyReports.mu.Unlock()
+	if inFlight {
+		// Generation is already running on its own goroutine; wake at the
+		// deferral deadline as a safety bound (completion wakes immediately).
+		return now.Add(weeklyReportTriageDeferLimit), nil
+	}
+	if sched.UseTriageAgent && a.triageRunBusy() && deferredSlot == slotKey && !deferredSince.IsZero() {
+		fallbackAt := deferredSince.Add(weeklyReportTriageDeferLimit)
+		if now.Before(fallbackAt) {
+			// Wait for the active triage run to finish (which wakes via DB
+			// change) or for the deferral deadline to trigger fallback.
+			return fallbackAt, nil
+		}
+	}
+	return slot, nil
+}
+
+// WeeklyReportCheck is one recorded scheduled-job outcome included in weekly reports.
 type WeeklyReportCheck struct {
 	CheckID           string    `json:"check_id"`
 	Label             string    `json:"label"`
@@ -238,15 +391,19 @@ type WeeklyReportCheckInput struct {
 
 // WeeklyReport is one persisted weekly report.
 type WeeklyReport struct {
-	ID           string    `json:"weekly_report_id"`
-	ScheduleSlot string    `json:"schedule_slot,omitempty"`
-	PeriodStart  time.Time `json:"period_start"`
-	PeriodEnd    time.Time `json:"period_end"`
-	CreatedAt    time.Time `json:"created_at"`
-	TriggeredBy  string    `json:"triggered_by"`
-	Title        string    `json:"title"`
-	FullText     string    `json:"full_text"`
-	ShortText    string    `json:"short_text"`
+	ID             string    `json:"weekly_report_id"`
+	ScheduleSlot   string    `json:"schedule_slot,omitempty"`
+	PeriodStart    time.Time `json:"period_start"`
+	PeriodEnd      time.Time `json:"period_end"`
+	CreatedAt      time.Time `json:"created_at"`
+	TriggeredBy    string    `json:"triggered_by"`
+	Title          string    `json:"title"`
+	FullText       string    `json:"full_text"`
+	ShortText      string    `json:"short_text"`
+	FactsText      string    `json:"facts_text,omitempty"`
+	WrittenBy      string    `json:"written_by"`
+	TriageRunID    string    `json:"triage_run_id,omitempty"`
+	FallbackReason string    `json:"fallback_reason,omitempty"`
 }
 
 func cleanSingleLineText(raw string, field string, minRunes, maxRunes int) (string, error) {
@@ -391,7 +548,7 @@ func (a *App) gatherWeeklyReportExternalData(ctx context.Context) weeklyReportEx
 		data.HasFleetView = true
 		view, err := readFleetView(ctx, a.FleetViewSocket)
 		if err != nil {
-			data.FleetViewError = "Could not read fleet health (" + truncateRunes(err.Error(), 120) + ")."
+			data.FleetViewError = "Could not read fleet health (" + truncateRunes(err.Error(), 240) + ")."
 		} else {
 			data.FleetView = view
 		}
@@ -406,7 +563,34 @@ func (a *App) gatherWeeklyReportExternalData(ctx context.Context) weeklyReportEx
 var (
 	numberedListPrefixPattern = regexp.MustCompile(`^\d+[.)]\s+`)
 	markdownTableSepPattern   = regexp.MustCompile(`^\|?(\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$`)
+	markdownLinkPattern       = regexp.MustCompile(`\[([^\]]+)\]\(([^)]+)\)`)
 )
+
+// cleanMarkdownInline converts common inline markdown into plain readable text,
+// preserving real http(s) URLs and dropping relative repository links.
+func cleanMarkdownInline(text string) string {
+	text = markdownLinkPattern.ReplaceAllStringFunc(text, func(match string) string {
+		parts := markdownLinkPattern.FindStringSubmatch(match)
+		if len(parts) != 3 {
+			return match
+		}
+		label, target := strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2])
+		if strings.HasPrefix(target, "https://") || strings.HasPrefix(target, "http://") {
+			if label == "" {
+				return target
+			}
+			return label + " (" + target + ")"
+		}
+		return label
+	})
+	text = strings.ReplaceAll(text, "**", "")
+	text = strings.ReplaceAll(text, "__", "")
+	text = strings.ReplaceAll(text, "`", "")
+	// Drop dangling bullet separators left over after removing relative links.
+	text = strings.TrimSpace(text)
+	text = strings.TrimRight(text, " ·")
+	return strings.TrimSpace(text)
+}
 
 func readOpenSoftwareFindings(path string) []string {
 	info, err := os.Lstat(path)
@@ -470,10 +654,11 @@ func readOpenSoftwareFindings(path string) []string {
 			}
 			item = strings.Join(cleaned, " - ")
 		}
+		item = cleanMarkdownInline(item)
 		if item == "" || strings.EqualFold(item, "No open findings.") || strings.EqualFold(item, "None.") {
 			continue
 		}
-		findings = append(findings, truncateRunes(item, 160))
+		findings = append(findings, truncateRunes(item, 2000))
 		if len(findings) >= 10 {
 			break
 		}
@@ -481,10 +666,41 @@ func readOpenSoftwareFindings(path string) []string {
 	return findings
 }
 
+func readOptionalSystemsRepoText(storeDir, relativePath string, maxBytes int64) string {
+	if storeDir == "" {
+		return ""
+	}
+	path := filepath.Join(storeDir, "systems_repository", relativePath)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, maxBytes))
+	if err != nil {
+		return ""
+	}
+	text := strings.TrimSpace(string(raw))
+	if !utf8.ValidString(text) {
+		return ""
+	}
+	return text
+}
+
 type weeklyReportIncidentHighlight struct {
+	ID       string
 	Title    string
 	Status   string
 	Duration time.Duration
+}
+
+type weeklyReportPendingApproval struct {
+	ID       string
+	Playbook string
 }
 
 type weeklyReportDBData struct {
@@ -495,7 +711,7 @@ type weeklyReportDBData struct {
 	SOSCount                int
 	SOSHighlights           []weeklyReportIncidentHighlight
 	OpenSOSCount            int
-	OpenSOSTitles           []string
+	OpenSOSItems            []weeklyReportIncidentHighlight
 	WarningCount            int
 	TriageSessionsCount     int
 	TriageUsage             TriageAgentUsage
@@ -503,6 +719,7 @@ type weeklyReportDBData struct {
 	PlaybooksFailed         int
 	TriageReportHighlights  []string
 	PendingApprovalsCount   int
+	PendingApprovals        []weeklyReportPendingApproval
 	AlertSourceIssuesCount  int
 	AlertSourceIssueLatest  string
 	SoftwareReviewsFinished int
@@ -534,14 +751,14 @@ func readWeeklyReportDBData(ctx context.Context, tx *sql.Tx, periodStart, period
 		return data, err
 	}
 	if data.SOSCount > 0 {
-		rows, err := tx.QueryContext(ctx, `SELECT a.title, i.status, i.created_at, i.resolved_at FROM incidents i JOIN alerts a ON a.id=i.opening_alert_id WHERE i.created_at>=? AND i.source_id!=? ORDER BY i.created_at DESC LIMIT 5`, sinceUnix, testAlertSourceID)
+		rows, err := tx.QueryContext(ctx, `SELECT i.id, a.title, i.status, i.created_at, i.resolved_at FROM incidents i JOIN alerts a ON a.id=i.opening_alert_id WHERE i.created_at>=? AND i.source_id!=? ORDER BY i.created_at DESC LIMIT 5`, sinceUnix, testAlertSourceID)
 		if err != nil {
 			return data, err
 		}
 		for rows.Next() {
-			var title, status string
+			var id, title, status string
 			var createdAt, resolvedAt int64
-			if err = rows.Scan(&title, &status, &createdAt, &resolvedAt); err != nil {
+			if err = rows.Scan(&id, &title, &status, &createdAt, &resolvedAt); err != nil {
 				rows.Close()
 				return data, err
 			}
@@ -550,6 +767,7 @@ func readWeeklyReportDBData(ctx context.Context, tx *sql.Tx, periodStart, period
 				dur = time.Duration(resolvedAt-createdAt) * time.Second
 			}
 			data.SOSHighlights = append(data.SOSHighlights, weeklyReportIncidentHighlight{
+				ID:       id,
 				Title:    humanizeAlertTitle(title),
 				Status:   status,
 				Duration: dur,
@@ -563,17 +781,21 @@ func readWeeklyReportDBData(ctx context.Context, tx *sql.Tx, periodStart, period
 		return data, err
 	}
 	if data.OpenSOSCount > 0 {
-		rows, err := tx.QueryContext(ctx, `SELECT a.title FROM incidents i JOIN alerts a ON a.id=i.opening_alert_id WHERE i.status!='resolved' AND i.source_id!=? ORDER BY i.created_at ASC LIMIT 3`, testAlertSourceID)
+		rows, err := tx.QueryContext(ctx, `SELECT i.id, a.title, i.status FROM incidents i JOIN alerts a ON a.id=i.opening_alert_id WHERE i.status!='resolved' AND i.source_id!=? ORDER BY i.created_at ASC LIMIT 5`, testAlertSourceID)
 		if err != nil {
 			return data, err
 		}
 		for rows.Next() {
-			var title string
-			if err = rows.Scan(&title); err != nil {
+			var id, title, status string
+			if err = rows.Scan(&id, &title, &status); err != nil {
 				rows.Close()
 				return data, err
 			}
-			data.OpenSOSTitles = append(data.OpenSOSTitles, humanizeAlertTitle(title))
+			data.OpenSOSItems = append(data.OpenSOSItems, weeklyReportIncidentHighlight{
+				ID:     id,
+				Title:  humanizeAlertTitle(title),
+				Status: status,
+			})
 		}
 		if err = errors.Join(rows.Err(), rows.Close()); err != nil {
 			return data, err
@@ -601,7 +823,7 @@ func readWeeklyReportDBData(ctx context.Context, tx *sql.Tx, periodStart, period
 			reportRows.Close()
 			return data, err
 		}
-		line := firstSummaryLine(text, 120)
+		line := firstSummaryLine(text, 600)
 		if line != "" {
 			data.TriageReportHighlights = append(data.TriageReportHighlights, line)
 		}
@@ -611,6 +833,23 @@ func readWeeklyReportDBData(ctx context.Context, tx *sql.Tx, periodStart, period
 	}
 	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM triage_agent_playbook_runs_waiting_for_a_person WHERE state='open'`).Scan(&data.PendingApprovalsCount); err != nil {
 		return data, err
+	}
+	if data.PendingApprovalsCount > 0 {
+		rows, err := tx.QueryContext(ctx, `SELECT id, playbook FROM triage_agent_playbook_runs_waiting_for_a_person WHERE state='open' ORDER BY judged_at ASC, id ASC LIMIT 5`)
+		if err != nil {
+			return data, err
+		}
+		for rows.Next() {
+			var p weeklyReportPendingApproval
+			if err = rows.Scan(&p.ID, &p.Playbook); err != nil {
+				rows.Close()
+				return data, err
+			}
+			data.PendingApprovals = append(data.PendingApprovals, p)
+		}
+		if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+			return data, err
+		}
 	}
 	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM alerts WHERE source_id='system' AND actor='system' AND severity IN ('warn','sos') AND received_at>=?`, sinceUnix).Scan(&data.AlertSourceIssuesCount); err != nil {
 		return data, err
@@ -673,7 +912,7 @@ func firstSummaryLine(text string, maxRunes int) string {
 	for _, raw := range strings.Split(text, "\n") {
 		line := strings.TrimSpace(raw)
 		line = strings.TrimLeft(line, "#-* ")
-		line = strings.TrimSpace(line)
+		line = cleanMarkdownInline(strings.TrimSpace(line))
 		if line != "" {
 			return truncateRunes(line, maxRunes)
 		}
@@ -711,7 +950,20 @@ func formatWeeklyReportCheckTime(recordedAt time.Time, zone *time.Location) stri
 	return recordedAt.In(zone).Format("Mon 15:04 MST")
 }
 
-func renderWeeklyReport(db weeklyReportDBData, ext weeklyReportExternalData) (title, fullText, shortText string) {
+func weeklyReportPageLink(webURL, path string) string {
+	base := strings.TrimRight(strings.TrimSpace(webURL), "/")
+	if base == "" {
+		return ""
+	}
+	return base + path
+}
+
+type waitingItem struct {
+	Summary  string
+	NextStep string
+}
+
+func renderWeeklyReportFacts(db weeklyReportDBData, ext weeklyReportExternalData, webURL string) (title, factsText string) {
 	startLocal := db.PeriodStart.In(db.TimeZone)
 	endLocal := db.PeriodEnd.In(db.TimeZone)
 	periodLabel := startLocal.Format("Jan 2") + " to " + endLocal.Format("Jan 2")
@@ -758,38 +1010,97 @@ func renderWeeklyReport(db weeklyReportDBData, ext weeklyReportExternalData) (ti
 		}
 	}
 
-	// Collect items waiting on a person.
-	var waiting []string
-	if db.OpenSOSCount > 0 {
-		line := countedNoun(db.OpenSOSCount, "open SOS incident", "open SOS incidents")
-		if len(db.OpenSOSTitles) > 0 {
-			line += ": " + strings.Join(db.OpenSOSTitles, "; ")
+	// Collect items waiting on a person, each paired with a concrete next step.
+	var waiting []waitingItem
+	for _, inc := range db.OpenSOSItems {
+		step := "Open the incident in MMHotline to review or resolve it."
+		if link := weeklyReportPageLink(webURL, "/incidents/"+inc.ID); link != "" {
+			step = "Open " + link
 		}
-		waiting = append(waiting, line)
+		waiting = append(waiting, waitingItem{
+			Summary:  fmt.Sprintf("Open SOS incident: %s (%s)", inc.Title, inc.Status),
+			NextStep: step,
+		})
 	}
-	if db.PendingApprovalsCount > 0 {
-		waiting = append(waiting, countedNoun(db.PendingApprovalsCount, "playbook waiting for approval", "playbooks waiting for approval"))
+	if db.OpenSOSCount > len(db.OpenSOSItems) {
+		step := "Review all open incidents in MMHotline."
+		if link := weeklyReportPageLink(webURL, "/dashboard"); link != "" {
+			step = "Open " + link
+		}
+		waiting = append(waiting, waitingItem{
+			Summary:  fmt.Sprintf("%d additional open SOS incidents", db.OpenSOSCount-len(db.OpenSOSItems)),
+			NextStep: step,
+		})
+	}
+	for _, ap := range db.PendingApprovals {
+		step := "Review and approve or decline in MMHotline under Approvals."
+		if link := weeklyReportPageLink(webURL, "/approvals/"+ap.ID); link != "" {
+			step = "Review at " + link
+		}
+		waiting = append(waiting, waitingItem{
+			Summary:  fmt.Sprintf("Playbook waiting for approval: %s", ap.Playbook),
+			NextStep: step,
+		})
+	}
+	if db.PendingApprovalsCount > len(db.PendingApprovals) {
+		step := "Review remaining approvals in MMHotline."
+		if link := weeklyReportPageLink(webURL, "/approvals"); link != "" {
+			step = "Open " + link
+		}
+		waiting = append(waiting, waitingItem{
+			Summary:  fmt.Sprintf("%d additional playbooks waiting for approval", db.PendingApprovalsCount-len(db.PendingApprovals)),
+			NextStep: step,
+		})
 	}
 	for _, srv := range attentionServers {
-		waiting = append(waiting, "Server needs attention: "+srv)
+		step := "Check fleet health in MMHotline on the Dashboard."
+		if link := weeklyReportPageLink(webURL, "/dashboard"); link != "" {
+			step = "Check fleet health at " + link
+		}
+		waiting = append(waiting, waitingItem{
+			Summary:  "Server needs attention: " + srv,
+			NextStep: step,
+		})
 	}
 	for _, check := range db.Checks {
 		if check.Overdue {
 			days := int(db.PeriodEnd.Sub(check.RecordedAt).Hours() / 24)
-			waiting = append(waiting, fmt.Sprintf("%s is overdue (last recorded %s ago)", check.Label, countedNoun(days, "day", "days")))
+			waiting = append(waiting, waitingItem{
+				Summary:  fmt.Sprintf("%s is overdue (last recorded %s ago)", check.Label, countedNoun(days, "day", "days")),
+				NextStep: fmt.Sprintf("Ask your laptop coding agent to check why %s has not run on util01.", check.Label),
+			})
 		} else if check.Status == "failed" || check.Status == "warn" {
-			waiting = append(waiting, fmt.Sprintf("%s reported %s: %s", check.Label, check.Status, check.Summary))
+			waiting = append(waiting, waitingItem{
+				Summary:  fmt.Sprintf("%s reported %s: %s", check.Label, check.Status, check.Summary),
+				NextStep: fmt.Sprintf("Ask your laptop coding agent to inspect %s on util01.", check.Label),
+			})
 		}
 	}
 	for _, finding := range ext.OpenSoftwareFindings {
-		waiting = append(waiting, "Software finding: "+finding)
+		waiting = append(waiting, waitingItem{
+			Summary:  "Software finding: " + finding,
+			NextStep: "Ask your laptop coding agent to review triage_agent_notes/open_software_findings.md in your systems repository (update, keep, or clear this finding).",
+		})
 	}
-	waiting = append(waiting, db.CredentialIssues...)
+	for _, issue := range db.CredentialIssues {
+		step := "Ask your laptop coding agent to update the coding agent credential in mmhotline_settings.yml."
+		if link := weeklyReportPageLink(webURL, "/triage-agent"); link != "" {
+			step = "Check " + link + " and ask your laptop coding agent to update the credential."
+		}
+		waiting = append(waiting, waitingItem{
+			Summary:  issue,
+			NextStep: step,
+		})
+	}
 
-	// Triage runs & cost summary.
+	// Triage runs & cost summary (count operational runs only, not sign-in
+	// checks, setup tests, or previous weekly-report writer runs).
 	totalRuns := 0
 	for _, r := range db.TriageUsage.Runs {
-		totalRuns += r.Runs
+		switch r.Purpose {
+		case "triage_session", "software_review", "commit_review", "playbook_review":
+			totalRuns += r.Runs
+		}
 	}
 	var totalCost float64
 	hasCost := false
@@ -818,7 +1129,7 @@ func renderWeeklyReport(db weeklyReportDBData, ext weeklyReportExternalData) (ti
 		if hasCost {
 			parts = append(parts, fmt.Sprintf("$%.2f", totalCost))
 		} else if totalTokens > 0 {
-			parts = append(parts, fmt.Sprintf("%d tokens", totalTokens))
+			parts = append(parts, fmt.Sprintf("%s tokens", wholeNumberText(totalTokens)))
 		}
 		triageLine = strings.Join(parts, ", ")
 	}
@@ -842,7 +1153,7 @@ func renderWeeklyReport(db weeklyReportDBData, ext weeklyReportExternalData) (ti
 		headline = "Summary for the last 7 days."
 	}
 
-	// Build full_text.
+	// Build full deterministic facts text (no arbitrary mid-sentence cuts).
 	var full []string
 	full = append(full, headline)
 	if ext.HasFleetView && ext.FleetViewError == "" && ext.FleetView.SetAsideFindingCount > 0 {
@@ -875,7 +1186,11 @@ func renderWeeklyReport(db weeklyReportDBData, ext weeklyReportExternalData) (ti
 		if inc.Duration > 0 {
 			dur = ", " + formatShortDuration(inc.Duration)
 		}
-		full = append(full, fmt.Sprintf("  * %s (%s%s)", inc.Title, inc.Status, dur))
+		line := fmt.Sprintf("  * %s (%s%s)", inc.Title, inc.Status, dur)
+		if link := weeklyReportPageLink(webURL, "/incidents/"+inc.ID); link != "" {
+			line += " " + link
+		}
+		full = append(full, line)
 	}
 	full = append(full, "- Triage agent: "+triageLine)
 	if db.TriageUsage.TimesTheRunLimitWasReached > 0 {
@@ -890,7 +1205,7 @@ func renderWeeklyReport(db weeklyReportDBData, ext weeklyReportExternalData) (ti
 	if db.AlertSourceIssuesCount > 0 {
 		line := fmt.Sprintf("- Alert source notices: %d", db.AlertSourceIssuesCount)
 		if db.AlertSourceIssueLatest != "" {
-			line += " (latest: " + truncateRunes(db.AlertSourceIssueLatest, 100) + ")"
+			line += " (latest: " + truncateRunes(db.AlertSourceIssueLatest, 240) + ")"
 		}
 		full = append(full, line)
 	}
@@ -898,122 +1213,359 @@ func renderWeeklyReport(db weeklyReportDBData, ext weeklyReportExternalData) (ti
 	if len(waiting) > 0 {
 		full = append(full, "", "Waiting on you:")
 		for _, item := range waiting {
-			full = append(full, "- "+item)
+			full = append(full, "- "+item.Summary)
+			if item.NextStep != "" {
+				full = append(full, "  Next step: "+item.NextStep)
+			}
 		}
 	} else {
 		full = append(full, "", "Nothing needs your attention.")
 	}
 
-	fullText = strings.Join(full, "\n")
+	factsText = strings.Join(full, "\n")
+	return title, factsText
+}
 
-	// Build short_text (guaranteed <= weeklyReportShortMaxRunes for Pushover).
-	var short []string
-	short = append(short, headline)
-	if len(db.Checks) > 0 {
-		short = append(short, "", "Checks:")
-		for i, c := range db.Checks {
-			if i >= 6 {
-				short = append(short, fmt.Sprintf("- And %d more checks", len(db.Checks)-i))
-				break
-			}
-			if c.Overdue {
-				short = append(short, fmt.Sprintf("- %s: OVERDUE", c.Label))
-			} else {
-				short = append(short, fmt.Sprintf("- %s: %s - %s", c.Label, c.Status, truncateRunes(c.Summary, 80)))
+const defaultWeeklyReportTaskInstructions = `Write a calm, plain-English weekly check-in for the system owner based strictly on the verified facts below.
+
+Goals:
+- Start with 1 to 2 short sentences confirming whether the servers are healthy and whether scheduled checks (such as the database restore drill, weekly maintenance, and uploads backup) succeeded.
+- Briefly summarize anything notable from the last 7 days (incidents, warnings, or what the triage agent handled quietly). Skip raw token counts, internal IDs, PR numbers, and security jargon like GHSA IDs unless they matter to a decision.
+- If anything is waiting on the owner, list each item clearly with: (1) what it is in plain English, (2) whether it is urgent or can wait, and (3) the exact next step (either the exact MMHotline URL from the facts, or one short sentence the owner can tell their laptop coding agent).
+- If nothing needs the owner's attention, end with one reassuring line saying nothing needs action.
+- Keep it concise and easy to scan on a phone or in email.`
+
+func buildWeeklyReportPrompt(title, factsText, teamTask, talkingRules string) string {
+	instructions := strings.TrimSpace(teamTask)
+	if instructions == "" {
+		instructions = defaultWeeklyReportTaskInstructions
+	}
+	var b strings.Builder
+	b.WriteString("You are writing MMHotline's weekly summary message for the team.\n")
+	b.WriteString("Hard rules:\n")
+	b.WriteString("- Use ONLY the verified system facts below. Never invent checks, server states, durations, incidents, or URLs.\n")
+	b.WriteString("- Do not run commands, read files, or browse the web. Reply directly with the final plain-text message body only.\n")
+	b.WriteString("- Do not repeat the title line (MMHotline sets the subject/title separately: \"" + title + "\").\n")
+	b.WriteString("- Write plain text only: no markdown headings with #, no **bold** markers, no code fences, and no em dashes.\n")
+	b.WriteString("- Keep every item listed under \"Waiting on you\" and preserve its exact MMHotline URL or next step so the owner knows what to do without hunting.\n\n")
+	b.WriteString("Team instructions:\n")
+	b.WriteString(instructions)
+	if strings.TrimSpace(talkingRules) != "" {
+		b.WriteString("\n\nTeam writing rules (from talking_with_the_team.md):\n")
+		b.WriteString(strings.TrimSpace(talkingRules))
+	}
+	b.WriteString("\n\nVerified system facts for " + title + ":\n")
+	b.WriteString("----- start of verified facts -----\n")
+	b.WriteString(factsText)
+	b.WriteString("\n----- end of verified facts -----\n")
+	return b.String()
+}
+
+func cleanWeeklyReportAgentAnswer(answer, title string) string {
+	text := strings.TrimSpace(answer)
+	// Strip accidental outer markdown code fence.
+	if strings.HasPrefix(text, "```") {
+		if nl := strings.IndexByte(text, '\n'); nl >= 0 {
+			inner := text[nl+1:]
+			if end := strings.LastIndex(inner, "```"); end >= 0 {
+				text = strings.TrimSpace(inner[:end])
 			}
 		}
 	}
-	short = append(short, "", fmt.Sprintf("Last 7 days: %d SOS, %d warnings, triage %s.", db.SOSCount, db.WarningCount, triageLine))
-	if len(waiting) > 0 {
-		short = append(short, "", "Waiting on you:")
-		for i, item := range waiting {
-			if i >= 4 {
-				short = append(short, fmt.Sprintf("- And %d more", len(waiting)-i))
-				break
-			}
-			short = append(short, "- "+truncateRunes(item, 90))
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	// Strip duplicate leading title line if the model echoed it.
+	if title != "" {
+		lines := strings.SplitN(text, "\n", 2)
+		first := strings.TrimSpace(strings.TrimLeft(lines[0], "# "))
+		if strings.EqualFold(first, strings.TrimSpace(title)) && len(lines) == 2 {
+			text = strings.TrimSpace(lines[1])
 		}
-	} else {
-		short = append(short, "", "Nothing needs your attention.")
 	}
-	shortText = truncateRunes(strings.Join(short, "\n"), weeklyReportShortMaxRunes)
-	return title, fullText, shortText
+	return strings.TrimSpace(text)
+}
+
+type weeklyReportWriteOutcome struct {
+	text           string
+	writtenBy      string
+	triageRunID    string
+	fallbackReason string
+	preempted      bool
+}
+
+// writeWeeklyReportWithTriageAgent asks the configured triage agent to turn the
+// verified facts snapshot into a calm, plain-English weekly summary. When the
+// agent is unavailable or fails, it returns a deterministic fallback outcome.
+func (a *App) writeWeeklyReportWithTriageAgent(ctx context.Context, startedBy, title, factsText string) weeklyReportWriteOutcome {
+	fallback := func(reason string) weeklyReportWriteOutcome {
+		notice := "Note: MMHotline wrote this summary directly because the triage agent was unavailable (" + reason + ")."
+		return weeklyReportWriteOutcome{
+			text:           notice + "\n\n" + factsText,
+			writtenBy:      "mmhotline",
+			fallbackReason: reason,
+		}
+	}
+	if ctx.Err() != nil {
+		return fallback("MMHotline stopped before the summary ran")
+	}
+	a.triageAgent.mu.Lock()
+	sandboxReady := a.triageAgent.runSocketPath != "" && a.triageAgent.proxySocketPath != ""
+	a.triageAgent.mu.Unlock()
+	if !sandboxReady {
+		return weeklyReportWriteOutcome{
+			text:      factsText,
+			writtenBy: "mmhotline",
+		}
+	}
+	request, err := a.savedAgentRequest(ctx, triageAgentRole, "", "")
+	if errors.Is(err, ErrInvalid) {
+		// Triage agent is not configured: send clean facts without a scary error note.
+		return weeklyReportWriteOutcome{
+			text:      factsText,
+			writtenBy: "mmhotline",
+		}
+	}
+	if err != nil {
+		return fallback("could not read the triage agent setup")
+	}
+	if startedBy == "MMHotline" {
+		var limitHolds bool
+		err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
+			var e error
+			limitHolds, e = runLimitHolds(ctx, tx)
+			return e
+		})
+		if err != nil {
+			return fallback("could not check the triage agent run limit")
+		}
+		if limitHolds {
+			return fallback("the triage agent reached its 24-hour run limit")
+		}
+	}
+	var storeDir string
+	if a.Store != nil {
+		storeDir = a.Store.Dir
+	}
+	teamTask := readOptionalSystemsRepoText(storeDir, weeklyReportTaskFile, weeklyReportPromptFileMaxBytes)
+	talkingRules := readOptionalSystemsRepoText(storeDir, weeklyReportTalkingRulesFile, weeklyReportPromptFileMaxBytes)
+	request.Action = "start"
+	request.Prompt = buildWeeklyReportPrompt(title, factsText, teamTask, talkingRules)
+
+	run, err := a.startTriageAgentRun(ctx, "weekly_report", startedBy, request, nil, func(*sql.Tx, string) error { return nil })
+	if errors.Is(err, ErrConflict) {
+		return weeklyReportWriteOutcome{
+			text:           "Note: MMHotline wrote this summary directly because the triage agent was busy with another run.\n\n" + factsText,
+			writtenBy:      "mmhotline",
+			fallbackReason: "the triage agent was busy with another run",
+			preempted:      true,
+		}
+	}
+	if err != nil {
+		return fallback(publicError(err))
+	}
+	stop := context.AfterFunc(ctx, func() {
+		a.finishTriageAgentRun(run, triageagent.Event{Event: "failed", Reason: "The weekly report request ended before the triage agent finished."})
+	})
+	<-run.done
+	stop()
+
+	a.triageAgent.mu.Lock()
+	preempted := run.stoppedForTriageSession
+	a.triageAgent.mu.Unlock()
+	if preempted {
+		return weeklyReportWriteOutcome{
+			text:           "Note: MMHotline wrote this summary directly because a triage session needed the triage agent.\n\n" + factsText,
+			writtenBy:      "mmhotline",
+			triageRunID:    run.id,
+			fallbackReason: "a triage session needed the triage agent",
+			preempted:      true,
+		}
+	}
+	if run.result.Event != "finished" {
+		reason := strings.TrimSpace(run.result.Reason)
+		if reason == "" {
+			reason = "the triage agent run did not finish"
+		}
+		out := fallback(reason)
+		out.triageRunID = run.id
+		return out
+	}
+	answer := cleanWeeklyReportAgentAnswer(run.redact(run.result.Answer), title)
+	if answer == "" || !utf8.ValidString(answer) || utf8.RuneCountInString(answer) > weeklyReportMaxAnswerRunes {
+		out := fallback("the triage agent returned an empty or oversized summary")
+		out.triageRunID = run.id
+		return out
+	}
+	return weeklyReportWriteOutcome{
+		text:        answer,
+		writtenBy:   "triage_agent",
+		triageRunID: run.id,
+	}
+}
+
+func (a *App) buildWeeklyReportContent(ctx context.Context, now time.Time, useTriageAgent bool, startedBy string) (title, fullText, factsText, writtenBy, triageRunID, fallbackReason string, preempted bool, zone *time.Location, err error) {
+	ext := a.gatherWeeklyReportExternalData(ctx)
+	periodStart := now.Add(-7 * 24 * time.Hour)
+	var dbData weeklyReportDBData
+	err = a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
+		var e error
+		dbData, e = readWeeklyReportDBData(ctx, tx, periodStart, now)
+		return e
+	})
+	if err != nil {
+		return "", "", "", "", "", "", false, nil, err
+	}
+	zone = dbData.TimeZone
+	title, factsText = renderWeeklyReportFacts(dbData, ext, a.WebURL)
+	if !useTriageAgent {
+		return title, factsText, factsText, "mmhotline", "", "", false, zone, nil
+	}
+	outcome := a.writeWeeklyReportWithTriageAgent(ctx, startedBy, title, factsText)
+	return title, outcome.text, factsText, outcome.writtenBy, outcome.triageRunID, outcome.fallbackReason, outcome.preempted, zone, nil
 }
 
 // PreviewWeeklyReport compiles the weekly report as of now without saving or
 // queueing any deliveries.
-func (a *App) PreviewWeeklyReport(ctx context.Context, p Principal) (WeeklyReport, error) {
+func (a *App) PreviewWeeklyReport(ctx context.Context, p Principal, factsOnly bool) (WeeklyReport, error) {
 	now := a.Now().UTC()
-	var authorized bool
-	if err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
-		_, err := RequireMember(ctx, tx, p, true)
-		authorized = err == nil
-		return err
-	}); err != nil || !authorized {
-		return WeeklyReport{}, err
-	}
-	ext := a.gatherWeeklyReportExternalData(ctx)
-	var report WeeklyReport
-	err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
-		periodStart := now.Add(-7 * 24 * time.Hour)
-		dbData, err := readWeeklyReportDBData(ctx, tx, periodStart, now)
-		if err != nil {
-			return err
-		}
-		title, fullText, shortText := renderWeeklyReport(dbData, ext)
-		report = WeeklyReport{
-			PeriodStart: periodStart,
-			PeriodEnd:   now,
-			CreatedAt:   now,
-			TriggeredBy: "preview",
-			Title:       title,
-			FullText:    fullText,
-			ShortText:   shortText,
-		}
-		return nil
-	})
-	return report, err
-}
-
-// SendWeeklyReportNow builds, persists, and queues a weekly report immediately.
-func (a *App) SendWeeklyReportNow(ctx context.Context, p Principal) (WeeklyReport, int, error) {
 	var actorName string
+	var useAgent bool
 	if err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
 		m, err := RequireMember(ctx, tx, p, true)
 		if err != nil {
 			return err
 		}
 		actorName = m.Name
+		sched, _, enabled, err := readAppliedWeeklyReportSchedule(ctx, tx)
+		if err != nil {
+			return err
+		}
+		useAgent = !factsOnly && (!enabled || sched.UseTriageAgent)
+		return nil
+	}); err != nil {
+		return WeeklyReport{}, err
+	}
+	title, fullText, factsText, writtenBy, triageRunID, fallbackReason, _, _, err := a.buildWeeklyReportContent(ctx, now, useAgent, actorName)
+	if err != nil {
+		return WeeklyReport{}, err
+	}
+	periodStart := now.Add(-7 * 24 * time.Hour)
+	return WeeklyReport{
+		PeriodStart:    periodStart,
+		PeriodEnd:      now,
+		CreatedAt:      now,
+		TriggeredBy:    "preview",
+		Title:          title,
+		FullText:       fullText,
+		ShortText:      fullText,
+		FactsText:      factsText,
+		WrittenBy:      writtenBy,
+		TriageRunID:    triageRunID,
+		FallbackReason: fallbackReason,
+	}, nil
+}
+
+// SendWeeklyReportNow builds, persists, and queues a weekly report immediately.
+func (a *App) SendWeeklyReportNow(ctx context.Context, p Principal, factsOnly bool) (WeeklyReport, int, error) {
+	var actorName string
+	var useAgent bool
+	if err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
+		m, err := RequireMember(ctx, tx, p, true)
+		if err != nil {
+			return err
+		}
+		actorName = m.Name
+		sched, _, enabled, err := readAppliedWeeklyReportSchedule(ctx, tx)
+		if err != nil {
+			return err
+		}
+		useAgent = !factsOnly && (!enabled || sched.UseTriageAgent)
 		return nil
 	}); err != nil {
 		return WeeklyReport{}, 0, err
 	}
-	return a.createAndQueueWeeklyReport(ctx, "", actorName, a.Now().UTC())
+	report, queued, _, err := a.createAndQueueWeeklyReport(ctx, "", actorName, actorName, a.Now().UTC(), useAgent, false)
+	return report, queued, err
 }
 
 // DriveWeeklyReport checks whether a scheduled weekly report slot is due and,
-// if so, compiles, saves, and queues it once.
+// if so, launches generation off the scheduler loop so slow agent calls never
+// delay alerts or deliveries.
 func (a *App) DriveWeeklyReport(ctx context.Context) error {
 	now := a.Now().UTC()
 	var slot time.Time
 	var due bool
+	var sched WeeklyReportSchedule
 	err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
-		var err error
-		slot, due, _, err = weeklyReportSlotDue(ctx, tx, now)
-		return err
+		var e error
+		slot, due, _, sched, e = weeklyReportSlotDue(ctx, tx, now)
+		return e
 	})
 	if err != nil || !due {
 		return err
 	}
-	_, _, err = a.createAndQueueWeeklyReport(ctx, slot.UTC().Format(time.RFC3339), "scheduled", now)
-	return err
+	slotKey := slot.UTC().Format(time.RFC3339)
+
+	a.weeklyReports.mu.Lock()
+	if a.weeklyReports.inFlight {
+		a.weeklyReports.mu.Unlock()
+		return nil
+	}
+	if a.weeklyReports.deferredSlot != slotKey {
+		a.weeklyReports.deferredSlot = slotKey
+		a.weeklyReports.deferredSince = now
+	}
+	allowDefer := sched.UseTriageAgent && now.Sub(a.weeklyReports.deferredSince) < weeklyReportTriageDeferLimit
+	if allowDefer && a.triageRunBusy() {
+		a.weeklyReports.mu.Unlock()
+		return nil
+	}
+	a.weeklyReports.inFlight = true
+	a.weeklyReports.wg.Add(1)
+	a.weeklyReports.mu.Unlock()
+
+	runCtx := a.mmhotlineStopping()
+	if runCtx.Err() != nil {
+		a.weeklyReports.mu.Lock()
+		a.weeklyReports.inFlight = false
+		a.weeklyReports.mu.Unlock()
+		a.weeklyReports.wg.Done()
+		return nil
+	}
+	go func() {
+		defer func() {
+			a.weeklyReports.mu.Lock()
+			a.weeklyReports.inFlight = false
+			a.weeklyReports.mu.Unlock()
+			a.weeklyReports.wg.Done()
+		}()
+		_, _, _, genErr := a.createAndQueueWeeklyReport(runCtx, slotKey, "scheduled", "MMHotline", a.Now().UTC(), sched.UseTriageAgent, allowDefer)
+		if genErr != nil && runCtx.Err() == nil {
+			fmt.Fprintf(os.Stderr, "mmhotline: could not generate the weekly report: %s\n", genErr)
+		}
+	}()
+	return nil
 }
 
-func (a *App) createAndQueueWeeklyReport(ctx context.Context, scheduleSlot, triggeredBy string, now time.Time) (WeeklyReport, int, error) {
-	ext := a.gatherWeeklyReportExternalData(ctx)
+func (a *App) createAndQueueWeeklyReport(ctx context.Context, scheduleSlot, triggeredBy, startedBy string, now time.Time, useTriageAgent, allowDefer bool) (WeeklyReport, int, bool, error) {
+	if scheduleSlot != "" {
+		var existing int
+		if err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
+			return tx.QueryRowContext(ctx, `SELECT count(*) FROM weekly_reports WHERE schedule_slot=?`, scheduleSlot).Scan(&existing)
+		}); err != nil || existing > 0 {
+			return WeeklyReport{}, 0, false, err
+		}
+	}
+	title, fullText, factsText, writtenBy, triageRunID, fallbackReason, preempted, zone, err := a.buildWeeklyReportContent(ctx, now, useTriageAgent, startedBy)
+	if err != nil {
+		return WeeklyReport{}, 0, false, err
+	}
+	if preempted && allowDefer {
+		return WeeklyReport{}, 0, true, nil
+	}
+	periodStart := now.Add(-7 * 24 * time.Hour)
 	var report WeeklyReport
 	queued := 0
-	err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
+	err = a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
 		if scheduleSlot != "" {
 			var existing int
 			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM weekly_reports WHERE schedule_slot=?`, scheduleSlot).Scan(&existing); err != nil {
@@ -1023,37 +1575,187 @@ func (a *App) createAndQueueWeeklyReport(ctx context.Context, scheduleSlot, trig
 				return nil
 			}
 		}
-		periodStart := now.Add(-7 * 24 * time.Hour)
-		dbData, err := readWeeklyReportDBData(ctx, tx, periodStart, now)
-		if err != nil {
-			return err
-		}
-		title, fullText, shortText := renderWeeklyReport(dbData, ext)
 		report = WeeklyReport{
-			ID:           NewID(),
-			ScheduleSlot: scheduleSlot,
-			PeriodStart:  periodStart,
-			PeriodEnd:    now,
-			CreatedAt:    now,
-			TriggeredBy:  triggeredBy,
-			Title:        title,
-			FullText:     fullText,
-			ShortText:    shortText,
+			ID:             NewID(),
+			ScheduleSlot:   scheduleSlot,
+			PeriodStart:    periodStart,
+			PeriodEnd:      now,
+			CreatedAt:      now,
+			TriggeredBy:    triggeredBy,
+			Title:          title,
+			FullText:       fullText,
+			ShortText:      fullText,
+			FactsText:      factsText,
+			WrittenBy:      writtenBy,
+			TriageRunID:    triageRunID,
+			FallbackReason: fallbackReason,
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO weekly_reports(id,schedule_slot,period_start,period_end,created_at,triggered_by,title,full_text,short_text) VALUES(?,?,?,?,?,?,?,?,?)`,
-			report.ID, report.ScheduleSlot, report.PeriodStart.Unix(), report.PeriodEnd.Unix(), report.CreatedAt.Unix(), report.TriggeredBy, report.Title, report.FullText, report.ShortText); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO weekly_reports(id,schedule_slot,period_start,period_end,created_at,triggered_by,title,full_text,short_text,facts_text,written_by,triage_run_id,fallback_reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			report.ID, report.ScheduleSlot, report.PeriodStart.Unix(), report.PeriodEnd.Unix(), report.CreatedAt.Unix(), report.TriggeredBy, report.Title, report.FullText, report.ShortText, report.FactsText, report.WrittenBy, report.TriageRunID, report.FallbackReason); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, `DELETE FROM weekly_reports WHERE id NOT IN (SELECT id FROM weekly_reports ORDER BY created_at DESC, id DESC LIMIT ?)`, maxWeeklyReportsRetained); err != nil {
 			return err
 		}
-		queued, err = queueWeeklyReportDeliveries(ctx, tx, report, dbData.TimeZone)
+		queued, err = a.queueWeeklyReportDeliveries(ctx, tx, report, zone)
 		return err
 	})
-	return report, queued, err
+	return report, queued, false, err
 }
 
-func queueWeeklyReportDeliveries(ctx context.Context, tx *sql.Tx, report WeeklyReport, zone *time.Location) (int, error) {
+func utf16Len(s string) int {
+	return len(utf16.Encode([]rune(s)))
+}
+
+// splitWeeklyReportMessage splits text into clean chunks within maxUnits (using
+// measure, e.g. utf8.RuneCountInString or utf16Len) on paragraph, line, or word
+// boundaries so messages never cut mid-word. If text exceeds maxParts chunks,
+// the final chunk ends cleanly at a boundary with a note pointing to MMHotline.
+func splitWeeklyReportMessage(text string, maxUnits, maxParts int, measure func(string) int) []string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return []string{""}
+	}
+	if maxUnits < 40 {
+		maxUnits = 40
+	}
+	if maxParts < 1 {
+		maxParts = 1
+	}
+	if measure(text) <= maxUnits {
+		return []string{text}
+	}
+
+	// Flatten text into atomic units (paragraphs split into lines when a single
+	// paragraph exceeds maxUnits, and words if a single line exceeds maxUnits).
+	type segment struct {
+		text string
+		sep  string // separator before this segment when joining onto the current chunk
+	}
+	var segments []segment
+	paragraphs := strings.Split(text, "\n\n")
+	for pIdx, rawPara := range paragraphs {
+		para := strings.TrimSpace(rawPara)
+		if para == "" {
+			continue
+		}
+		paraSep := "\n\n"
+		if len(segments) == 0 {
+			paraSep = ""
+		}
+		if measure(para) <= maxUnits {
+			segments = append(segments, segment{text: para, sep: paraSep})
+			continue
+		}
+		lines := strings.Split(para, "\n")
+		for lIdx, rawLine := range lines {
+			line := strings.TrimSpace(rawLine)
+			if line == "" {
+				continue
+			}
+			sep := "\n"
+			if lIdx == 0 {
+				sep = paraSep
+			}
+			if measure(line) <= maxUnits {
+				segments = append(segments, segment{text: line, sep: sep})
+				continue
+			}
+			words := strings.Fields(line)
+			for wIdx, word := range words {
+				wSep := " "
+				if wIdx == 0 {
+					wSep = sep
+				}
+				if measure(word) <= maxUnits {
+					segments = append(segments, segment{text: word, sep: wSep})
+					continue
+				}
+				// Single unbroken token (e.g. very long URL): split by runes.
+				var cur strings.Builder
+				first := true
+				for _, r := range word {
+					cand := cur.String() + string(r)
+					if cur.Len() > 0 && measure(cand) > maxUnits {
+						sSep := ""
+						if first {
+							sSep = wSep
+							first = false
+						}
+						segments = append(segments, segment{text: cur.String(), sep: sSep})
+						cur.Reset()
+					}
+					cur.WriteRune(r)
+				}
+				if cur.Len() > 0 {
+					sSep := ""
+					if first {
+						sSep = wSep
+					}
+					segments = append(segments, segment{text: cur.String(), sep: sSep})
+				}
+			}
+		}
+		_ = pIdx
+	}
+
+	var parts []string
+	var cur strings.Builder
+	overflowed := false
+	for idx, seg := range segments {
+		if cur.Len() == 0 {
+			cur.WriteString(seg.text)
+			continue
+		}
+		candidate := cur.String() + seg.sep + seg.text
+		if measure(candidate) <= maxUnits {
+			cur.WriteString(seg.sep)
+			cur.WriteString(seg.text)
+			continue
+		}
+		parts = append(parts, cur.String())
+		cur.Reset()
+		if len(parts) >= maxParts {
+			overflowed = idx < len(segments)
+			break
+		}
+		cur.WriteString(seg.text)
+	}
+	if cur.Len() > 0 && len(parts) < maxParts {
+		parts = append(parts, cur.String())
+	} else if cur.Len() > 0 {
+		overflowed = true
+	}
+
+	if overflowed && len(parts) > 0 {
+		const moreNote = "\n\nOpen the full report in MMHotline for the rest."
+		last := parts[len(parts)-1]
+		noteUnits := measure(moreNote)
+		budget := maxUnits - noteUnits
+		if budget < 20 {
+			budget = 20
+		}
+		for measure(last) > budget {
+			if cut := strings.LastIndex(last, "\n"); cut > 0 {
+				last = strings.TrimSpace(last[:cut])
+				continue
+			}
+			if cut := strings.LastIndex(last, " "); cut > 0 {
+				last = strings.TrimSpace(last[:cut])
+				continue
+			}
+			runes := []rune(last)
+			if len(runes) <= 1 {
+				break
+			}
+			last = string(runes[:len(runes)-1])
+		}
+		parts[len(parts)-1] = strings.TrimSpace(last) + moreNote
+	}
+	return parts
+}
+
+func (a *App) queueWeeklyReportDeliveries(ctx context.Context, tx *sql.Tx, report WeeklyReport, zone *time.Location) (int, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT `+contactMethodColumns+` FROM contact_methods WHERE deleted=0 AND receive_weekly_report=1 ORDER BY id`)
 	if err != nil {
 		return 0, err
@@ -1073,8 +1775,8 @@ func queueWeeklyReportDeliveries(ctx context.Context, tx *sql.Tx, report WeeklyR
 	if zone == nil {
 		zone = time.UTC
 	}
+	reportURL := weeklyReportPageLink(a.WebURL, "/weekly-reports/"+report.ID)
 	queued := 0
-	notificationKey := "weekly_report/" + report.ID
 	for _, c := range methods {
 		facts, known := contactMethodTypeFacts(c.ContactMethodType)
 		if !known || facts.SOSOnly {
@@ -1088,50 +1790,86 @@ func queueWeeklyReportDeliveries(ctx context.Context, tx *sql.Tx, report WeeklyR
 		if !allowed {
 			reason = why
 		}
-		// Keep Title + "\n\n" + AlertMessage in Message for chat adapters so
-		// fitChatMessage always preserves both the title and the trailing
-		// report URL if a long week's report hits a chat length limit.
-		body := report.Title + "\n\n" + report.FullText
-		alertMessage := report.FullText
+
+		var parts []string
 		switch c.ContactMethodType {
-		case "email":
-			body = appendNotificationParagraph(report.FullText, "Time: "+formatTeamTime(report.CreatedAt, report.CreatedAt, zone))
 		case "pushover_notification":
-			body = report.Title + "\n\n" + report.ShortText
-			alertMessage = report.ShortText
+			parts = splitWeeklyReportMessage(report.FullText, weeklyReportPushoverPartMaxRunes, weeklyReportPushoverMaxParts, utf8.RuneCountInString)
+		case "telegram_message":
+			// Reserve UTF-16 budget for title + "(4/4)\n\n" + "\n\nOpen: <url>".
+			overhead := utf16Len(report.Title+" (4/4)\n\n") + 32
+			if reportURL != "" {
+				overhead += utf16Len("\n\nOpen: " + reportURL)
+			}
+			budget := telegramMaximumMessageRunes - overhead
+			if budget < 500 {
+				budget = 500
+			}
+			parts = splitWeeklyReportMessage(report.FullText, budget, weeklyReportTelegramMaxParts, utf16Len)
+		default:
+			parts = []string{report.FullText}
 		}
-		d := Delivery{
-			ID:                    NewID(),
-			NotificationKey:       notificationKey,
-			WeeklyReportID:        report.ID,
-			ContactMethodID:       c.ID,
-			ContactMethodRevision: c.Revision,
-			MemberID:              c.MemberID,
-			ContactMethodType:     c.ContactMethodType,
-			SentTo:                c.SentTo,
-			Purpose:               "weekly_report",
-			Severity:              "info",
-			Subject:               report.Title,
-			Message:               body,
-			Title:                 report.Title,
-			AlertMessage:          alertMessage,
-			State:                 "queued",
-			CreatedAt:             report.CreatedAt,
-			NextAttempt:           report.CreatedAt,
-		}
-		if reason != "" {
-			d.State = "suppressed"
-			d.Reason = reason
-			d.NextAttempt = time.Time{}
-		}
-		if err = insertDelivery(ctx, tx, d); err != nil {
-			return queued, err
-		}
-		if d.State == "queued" {
-			queued++
+
+		for idx, partText := range parts {
+			partTitle := report.Title
+			notificationKey := "weekly_report/" + report.ID
+			if len(parts) > 1 {
+				partTitle = fmt.Sprintf("%s (%d/%d)", report.Title, idx+1, len(parts))
+				notificationKey = fmt.Sprintf("weekly_report/%s/%d", report.ID, idx+1)
+			}
+			body := partTitle + "\n\n" + partText
+			alertMessage := partText
+			if c.ContactMethodType == "email" {
+				body = appendNotificationParagraph(partText, "Time: "+formatTeamTime(report.CreatedAt, report.CreatedAt, zone))
+			}
+			d := Delivery{
+				ID:                    NewID(),
+				NotificationKey:       notificationKey,
+				WeeklyReportID:        report.ID,
+				ContactMethodID:       c.ID,
+				ContactMethodRevision: c.Revision,
+				MemberID:              c.MemberID,
+				ContactMethodType:     c.ContactMethodType,
+				SentTo:                c.SentTo,
+				Purpose:               "weekly_report",
+				Severity:              "info",
+				Subject:               partTitle,
+				Message:               body,
+				Title:                 partTitle,
+				AlertMessage:          alertMessage,
+				State:                 "queued",
+				CreatedAt:             report.CreatedAt,
+				NextAttempt:           report.CreatedAt,
+			}
+			if reason != "" {
+				d.State = "suppressed"
+				d.Reason = reason
+				d.NextAttempt = time.Time{}
+			}
+			if err = insertDelivery(ctx, tx, d); err != nil {
+				return queued, err
+			}
+			if d.State == "queued" {
+				queued++
+			}
 		}
 	}
 	return queued, nil
+}
+
+const weeklyReportSelectColumns = `id,schedule_slot,period_start,period_end,created_at,triggered_by,title,full_text,short_text,facts_text,written_by,triage_run_id,fallback_reason`
+
+func scanWeeklyReport(row scanner) (WeeklyReport, error) {
+	var r WeeklyReport
+	var start, end, created int64
+	err := row.Scan(&r.ID, &r.ScheduleSlot, &start, &end, &created, &r.TriggeredBy, &r.Title, &r.FullText, &r.ShortText, &r.FactsText, &r.WrittenBy, &r.TriageRunID, &r.FallbackReason)
+	if err != nil {
+		return r, err
+	}
+	r.PeriodStart = deadlineTime(start)
+	r.PeriodEnd = deadlineTime(end)
+	r.CreatedAt = deadlineTime(created)
+	return r, nil
 }
 
 // WeeklyReports lists the newest saved weekly reports and current checks for
@@ -1156,20 +1894,16 @@ func (a *App) WeeklyReports(ctx context.Context, p Principal) (reports []WeeklyR
 		if checks, err = readWeeklyReportChecks(ctx, tx, now); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id,schedule_slot,period_start,period_end,created_at,triggered_by,title,full_text,short_text FROM weekly_reports ORDER BY created_at DESC, id DESC LIMIT ?`, maxWeeklyReportsRetained)
+		rows, err := tx.QueryContext(ctx, `SELECT `+weeklyReportSelectColumns+` FROM weekly_reports ORDER BY created_at DESC, id DESC LIMIT ?`, maxWeeklyReportsRetained)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var r WeeklyReport
-			var start, end, created int64
-			if err = rows.Scan(&r.ID, &r.ScheduleSlot, &start, &end, &created, &r.TriggeredBy, &r.Title, &r.FullText, &r.ShortText); err != nil {
-				return err
+			r, scanErr := scanWeeklyReport(rows)
+			if scanErr != nil {
+				return scanErr
 			}
-			r.PeriodStart = deadlineTime(start)
-			r.PeriodEnd = deadlineTime(end)
-			r.CreatedAt = deadlineTime(created)
 			reports = append(reports, r)
 		}
 		return rows.Err()
@@ -1188,18 +1922,14 @@ func (a *App) WeeklyReportByID(ctx context.Context, p Principal, id string) (Wee
 		if _, err := RequireMember(ctx, tx, p, false); err != nil {
 			return err
 		}
-		var start, end, created int64
-		err := tx.QueryRowContext(ctx, `SELECT id,schedule_slot,period_start,period_end,created_at,triggered_by,title,full_text,short_text FROM weekly_reports WHERE id=?`, id).
-			Scan(&report.ID, &report.ScheduleSlot, &start, &end, &created, &report.TriggeredBy, &report.Title, &report.FullText, &report.ShortText)
+		var err error
+		report, err = scanWeeklyReport(tx.QueryRowContext(ctx, `SELECT `+weeklyReportSelectColumns+` FROM weekly_reports WHERE id=?`, id))
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return err
 		}
-		report.PeriodStart = deadlineTime(start)
-		report.PeriodEnd = deadlineTime(end)
-		report.CreatedAt = deadlineTime(created)
 		rows, err := tx.QueryContext(ctx, `SELECT `+deliveryColumns+` FROM deliveries WHERE weekly_report_id=? ORDER BY created_at DESC, id DESC LIMIT 200`, id)
 		if err != nil {
 			return err

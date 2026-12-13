@@ -249,9 +249,10 @@ type SettingsStatusPageComponent struct {
 // in on_call_schedule.time_zone. Leaving weekly_report out turns scheduled
 // weekly reports off.
 type SettingsWeeklyReport struct {
-	Weekday *int `yaml:"weekday" settings:"optional" json:"weekday,omitempty"`
-	Hour    *int `yaml:"hour" settings:"optional" json:"hour,omitempty"`
-	Minute  *int `yaml:"minute" settings:"optional" json:"minute,omitempty"`
+	Weekday        *int  `yaml:"weekday" settings:"optional" json:"weekday,omitempty"`
+	Hour           *int  `yaml:"hour" settings:"optional" json:"hour,omitempty"`
+	Minute         *int  `yaml:"minute" settings:"optional" json:"minute,omitempty"`
+	UseTriageAgent *bool `yaml:"use_triage_agent" settings:"optional" json:"use_triage_agent,omitempty"`
 }
 
 // SettingsPerson is one person on the team, identified by the sign-in email

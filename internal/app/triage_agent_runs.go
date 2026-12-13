@@ -124,7 +124,7 @@ func testRunPurpose(purpose string) bool {
 // givesWayToTriageSessions tells the runs that MMHotline starts by itself
 // and stops for a triage session: incidents come first.
 func givesWayToTriageSessions(purpose string) bool {
-	return purpose == "software_review" || purpose == "commit_review" || signInCheckPurpose(purpose)
+	return purpose == "software_review" || purpose == "commit_review" || purpose == "weekly_report" || signInCheckPurpose(purpose)
 }
 
 // inSystemsRepository tells the triage agent's runs that work on the team's
@@ -446,10 +446,13 @@ func (a *App) startTriageAgentRun(ctx context.Context, purpose, startedBy string
 	}
 	request.AgentRole = triageagent.TriageAgentRole
 	// A commit review decides which commits MMX may run, so nothing that an
-	// earlier, misled run left in the agent's home may reach it.
-	request.NewEmptyHome = purpose == "commit_review"
+	// earlier, misled run left in the agent's home may reach it. A weekly
+	// report summarizes potentially untrusted alert/finding text, so it runs in
+	// the isolated review sandbox with no access to the triage agent's home,
+	// SSH key, or request relay.
+	request.NewEmptyHome = purpose == "commit_review" || purpose == "weekly_report"
 	socket := runtime.runSocketPath
-	if reviewAgentPurpose(purpose) {
+	if reviewAgentPurpose(purpose) || purpose == "weekly_report" {
 		request.AgentRole = triageagent.ReviewAgentRole
 		socket = runtime.reviewRunSocketPath
 	}
@@ -550,6 +553,10 @@ func (a *App) startTriageAgentRun(ctx context.Context, purpose, startedBy string
 	case purpose == "playbook_review":
 		run.timeLimit = time.AfterFunc(reviewAgentRunTimeLimit, func() {
 			a.finishTriageAgentRun(run, triageagent.Event{Event: "failed", Reason: fmt.Sprintf("The review did not finish within %s.", reviewAgentRunTimeLimit)})
+		})
+	case purpose == "weekly_report":
+		run.timeLimit = time.AfterFunc(weeklyReportRunTimeLimit, func() {
+			a.finishTriageAgentRun(run, triageagent.Event{Event: "failed", Reason: fmt.Sprintf("The weekly report run did not finish within %s.", weeklyReportRunTimeLimit)})
 		})
 	}
 	a.triageAgent.mu.Unlock()
@@ -822,6 +829,8 @@ func (a *App) finishTriageAgentRun(run *triageAgentActiveRun, event triageagent.
 		cause, event.Event, event.Reason = runStoppedForTriageSession, "stopped", softwareReviewStoppedForTriageSession
 		if signInCheckPurpose(run.purpose) {
 			event.Reason = signInCheckStoppedForTriageSession
+		} else if run.purpose == "weekly_report" {
+			event.Reason = weeklyReportStoppedForTriageSession
 		}
 		if run.purpose == "commit_review" {
 			event.Reason = commitReviewStoppedForTriageSession
@@ -978,4 +987,5 @@ func (a *App) CloseTriageAgent() {
 	for _, run := range runs {
 		<-run.done
 	}
+	a.weeklyReports.wg.Wait()
 }

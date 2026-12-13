@@ -694,6 +694,11 @@ func recoverDeliveries(ctx context.Context, tx *sql.Tx, now time.Time, processRe
 	return true, nil
 }
 
+// weeklyReportPartReadyCondition ensures multipart weekly report deliveries
+// for the same report and contact method are sent strictly in queued order,
+// even when an earlier part is retrying after a transient failure.
+const weeklyReportPartReadyCondition = `NOT (deliveries.purpose='weekly_report' AND deliveries.weekly_report_id<>'' AND EXISTS (SELECT 1 FROM deliveries prev WHERE prev.weekly_report_id=deliveries.weekly_report_id AND prev.contact_method_id=deliveries.contact_method_id AND prev.purpose='weekly_report' AND prev.rowid<deliveries.rowid AND (prev.state IN ('queued','sending') OR (prev.state IN ('failed','uncertain') AND prev.next_attempt>0))))`
+
 // nextDeliveryDeadline returns when the team's next delivery work is due: the
 // next attempt of a delivery that reserveDelivery would pick for one of the
 // contact method types that can send, or the end of a reservation that recoverDeliveries
@@ -708,7 +713,7 @@ func nextDeliveryDeadline(ctx context.Context, tx *sql.Tx, kinds []string) (time
 		for _, kind := range kinds {
 			args = append(args, kind)
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MIN(next_attempt),0) FROM deliveries WHERE contact_method_type IN (?`+strings.Repeat(",?", len(kinds)-1)+`) AND `+pendingDelivery+` AND next_attempt>0`, args...).Scan(&attempt); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MIN(next_attempt),0) FROM deliveries WHERE contact_method_type IN (?`+strings.Repeat(",?", len(kinds)-1)+`) AND `+pendingDelivery+` AND next_attempt>0 AND `+weeklyReportPartReadyCondition, args...).Scan(&attempt); err != nil {
 			return time.Time{}, err
 		}
 	}
@@ -800,7 +805,7 @@ func (a *App) reserveDelivery(ctx context.Context, publicURL string, kinds []str
 		// flood never pushes another alert source's SOS behind its backlog.
 		// Deliveries due at once go in the order they were queued, so a
 		// warning goes before the resolved message queued after it.
-		d, err = scanDelivery(tx.QueryRowContext(ctx, `SELECT `+deliveryColumns+` FROM (SELECT d.*,d.rowid AS queued_order,(d.severity='sos' OR d.purpose='sos_escalation') AS sos,count(*) OVER (PARTITION BY (d.severity='sos' OR d.purpose='sos_escalation'),(SELECT a.source_id FROM alerts a WHERE a.id=d.alert_id)) AS due_from_source FROM deliveries d WHERE d.contact_method_type IN (?`+strings.Repeat(",?", len(kinds)-1)+`) AND `+pendingDelivery+` AND d.next_attempt>0 AND d.next_attempt<=?) ORDER BY sos DESC,CASE WHEN sos THEN due_from_source ELSE 0 END,next_attempt,created_at,queued_order LIMIT 1`, args...))
+		d, err = scanDelivery(tx.QueryRowContext(ctx, `SELECT `+deliveryColumns+` FROM (SELECT d.*,d.rowid AS queued_order,(d.severity='sos' OR d.purpose='sos_escalation') AS sos,count(*) OVER (PARTITION BY (d.severity='sos' OR d.purpose='sos_escalation'),(SELECT a.source_id FROM alerts a WHERE a.id=d.alert_id)) AS due_from_source FROM deliveries d WHERE d.contact_method_type IN (?`+strings.Repeat(",?", len(kinds)-1)+`) AND `+pendingDelivery+` AND d.next_attempt>0 AND d.next_attempt<=? AND NOT (d.purpose='weekly_report' AND d.weekly_report_id<>'' AND EXISTS (SELECT 1 FROM deliveries prev WHERE prev.weekly_report_id=d.weekly_report_id AND prev.contact_method_id=d.contact_method_id AND prev.purpose='weekly_report' AND prev.rowid<d.rowid AND (prev.state IN ('queued','sending') OR (prev.state IN ('failed','uncertain') AND prev.next_attempt>0))))) ORDER BY sos DESC,CASE WHEN sos THEN due_from_source ELSE 0 END,next_attempt,created_at,queued_order LIMIT 1`, args...))
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

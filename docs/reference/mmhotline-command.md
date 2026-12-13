@@ -3082,8 +3082,8 @@ sudo mmhotline weekly-report send-now
 | --- | --- | --- |
 | `record` | `--check-id ID`, `--label LABEL`, `--status ok\|warn\|failed\|skipped`, `--summary TEXT`, `[--expected-every-days N]`, or `--stdin` | Upserts the latest outcome of one scheduled job (`expected_every_days` defaults to `8`; `0` turns overdue flagging off). `--stdin` reads one JSON object with those fields and rejects unknown fields |
 | `remove-check` | `--check-id ID` | Removes a recorded check so disabled jobs are no longer flagged overdue |
-| `preview` | Common flags | Prints the current 7-day weekly report without saving or sending |
-| `send-now` | Common flags | Generates, saves, and queues a weekly report for every contact method with Weekly report enabled |
+| `preview` | `[--facts-only]` and common flags | Prints the current 7-day weekly report without saving or sending (`--facts-only` skips the triage agent and prints the deterministic facts summary directly) |
+| `send-now` | `[--facts-only]` and common flags | Generates, saves, and queues a weekly report for every contact method with Weekly report enabled (`--facts-only` skips the triage agent) |
 
 `contact-methods add` and `contact-methods change` also accept
 `--receive-weekly-report true|false` on every contact method type except

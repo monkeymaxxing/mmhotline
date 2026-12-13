@@ -2,6 +2,8 @@ package app
 
 import (
 	"net/http"
+	"regexp"
+	"strings"
 	"time"
 )
 
@@ -17,9 +19,46 @@ type weeklyReportsListPageData struct {
 	Reports  []WeeklyReport
 }
 
+type reportTextPart struct {
+	Text string
+	URL  string
+}
+
 type weeklyReportDetailPageData struct {
-	Report     WeeklyReport
-	Deliveries []deliveryPageView
+	Report       WeeklyReport
+	SummaryLines [][]reportTextPart
+	FactsLines   [][]reportTextPart
+	Deliveries   []deliveryPageView
+}
+
+var reportURLPattern = regexp.MustCompile(`https?://[^\s<>()]+`)
+
+func linkifyReportText(text string) [][]reportTextPart {
+	rawLines := strings.Split(text, "\n")
+	out := make([][]reportTextPart, 0, len(rawLines))
+	for _, line := range rawLines {
+		var parts []reportTextPart
+		pos := 0
+		for _, loc := range reportURLPattern.FindAllStringIndex(line, -1) {
+			start, end := loc[0], loc[1]
+			urlStr := line[start:end]
+			trimmed := strings.TrimRight(urlStr, ".,;:!?")
+			if trimmed == "" {
+				continue
+			}
+			end = start + len(trimmed)
+			if start > pos {
+				parts = append(parts, reportTextPart{Text: line[pos:start]})
+			}
+			parts = append(parts, reportTextPart{Text: trimmed, URL: trimmed})
+			pos = end
+		}
+		if pos < len(line) {
+			parts = append(parts, reportTextPart{Text: line[pos:]})
+		}
+		out = append(out, parts)
+	}
+	return out
 }
 
 func (a *App) weeklyReportsListPage(w http.ResponseWriter, r *http.Request) {
@@ -77,9 +116,15 @@ func (a *App) weeklyReportDetailPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	var factsLines [][]reportTextPart
+	if report.FactsText != "" && report.FactsText != report.FullText {
+		factsLines = linkifyReportText(report.FactsText)
+	}
 	data := weeklyReportDetailPageData{
-		Report:     report,
-		Deliveries: deliveryViews,
+		Report:       report,
+		SummaryLines: linkifyReportText(report.FullText),
+		FactsLines:   factsLines,
+		Deliveries:   deliveryViews,
 	}
 	renderPage(w, http.StatusOK, report.Title, frame, nil, weeklyReportDetailBody(frame, data))
 }

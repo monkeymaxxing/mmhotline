@@ -258,6 +258,10 @@ func runManagementCommand(group string, args []string) error {
 		// The test checks in, waits for the Worker's test sends (up to 30s on
 		// the Worker), and cancels Pushover emergency repeats afterwards.
 		result, err = sendCommandWithTimeout(context.Background(), *socket, request, 2*time.Minute)
+	} else if group == "weekly-report" && (action == "preview" || action == "send-now") {
+		// Generating a weekly report may call the triage agent (5-minute limit)
+		// and fall back cleanly if it times out.
+		result, err = sendCommandWithTimeout(context.Background(), *socket, request, 6*time.Minute)
 	} else {
 		result, err = sendCommand(*socket, request)
 	}

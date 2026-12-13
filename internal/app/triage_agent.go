@@ -39,20 +39,7 @@ CREATE TABLE triage_agent_inventory_servers (
  server_name TEXT NOT NULL, inventory TEXT NOT NULL, PRIMARY KEY(server_name, inventory)
 );
 CREATE TABLE triage_agent_runs (
- id TEXT PRIMARY KEY, purpose TEXT NOT NULL CHECK(purpose IN ('setup_test','sign_in_check','triage_session','software_review','commit_review','review_agent_setup_test','review_agent_sign_in_check','playbook_review')),
- coding_agent TEXT NOT NULL, credential_type TEXT NOT NULL, coding_agent_session_id TEXT NOT NULL DEFAULT '',
- state TEXT NOT NULL CHECK(state IN ('running','finished','stopped','failed')),
- started_at INTEGER NOT NULL, started_by TEXT NOT NULL, ended_at INTEGER NOT NULL DEFAULT 0,
- answer TEXT NOT NULL DEFAULT '', failure_reason TEXT NOT NULL DEFAULT '', cost_in_us_dollars REAL,
- input_tokens INTEGER NOT NULL DEFAULT 0, cached_input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
- coding_agent_session_total_cost_in_us_dollars REAL,
- coding_agent_session_total_input_tokens INTEGER NOT NULL DEFAULT 0,
- coding_agent_session_total_cached_input_tokens INTEGER NOT NULL DEFAULT 0,
- coding_agent_session_total_output_tokens INTEGER NOT NULL DEFAULT 0,
- triage_session_id TEXT NOT NULL DEFAULT '',
- inventory_servers_not_listed_because TEXT NOT NULL DEFAULT '',
- vendor_page_hosts_not_listed_because TEXT NOT NULL DEFAULT '',
- ` + runEndCauseColumn + `
+` + triageAgentRunsTableColumns + `
 );
 ` + triageAgentRunsStartedAtIndex + `
 CREATE TABLE triage_agent_commits (
