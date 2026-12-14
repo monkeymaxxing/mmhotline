@@ -225,7 +225,7 @@ func (a *App) sendExpiryReminder(ctx context.Context, tx *sql.Tx, role agentRole
 // credentialRenewalSteps says how an administrator gives role a working
 // credential again: through the settings file, as docs/how-to/keep-the-agents-signed-in.md says.
 func credentialRenewalSteps(role agentRole, codingAgent, credentialType string) string {
-	vendor := map[string]string{"claude_code": "Anthropic", "codex": "OpenAI"}[codingAgent]
+	vendor := codingAgentVendorName(codingAgent)
 	first := "1. Make a new " + vendor + " API key, unless the old API key still works and only the API account needs credit."
 	second := "2. Put the new credential in " + role.settingsKey + ".credential in the settings file, " + InstalledSettingsFilePath + ": use your deploy tool's vault, or use sudoedit on the MMHotline server."
 	last := ""

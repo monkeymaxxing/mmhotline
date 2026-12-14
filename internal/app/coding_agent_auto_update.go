@@ -3,7 +3,12 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
+	"crypto/sha256"
+	"crypto/sha512"
 	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,7 +34,7 @@ import (
 	"mmhotline/internal/triageagent"
 )
 
-const codingAgentAutoUpdatesSchema = `
+const codingAgentAutoUpdatesFormat11Schema = `
 CREATE TABLE coding_agent_auto_updates (
  id TEXT PRIMARY KEY,
  program TEXT NOT NULL,
@@ -52,11 +57,43 @@ CREATE INDEX coding_agent_auto_updates_program_started_at ON coding_agent_auto_u
 CREATE INDEX coding_agent_auto_updates_program_version_status ON coding_agent_auto_updates(program, to_version, status);
 `
 
+const codingAgentAutoUpdatesSchema = `
+CREATE TABLE coding_agent_auto_updates (
+ id TEXT PRIMARY KEY,
+ program TEXT NOT NULL,
+ from_version TEXT NOT NULL,
+ from_download_url TEXT NOT NULL DEFAULT '',
+ from_sha256 TEXT NOT NULL DEFAULT '',
+ to_version TEXT NOT NULL,
+ to_download_url TEXT NOT NULL DEFAULT '',
+ to_sha256 TEXT NOT NULL DEFAULT '',
+ status TEXT NOT NULL CHECK(status IN ('checking','pushing','deploying','verifying','rolling_back','up_to_date','applied','rolled_back','failed')),
+ applied_commit_id TEXT NOT NULL DEFAULT '',
+ rollback_commit_id TEXT NOT NULL DEFAULT '',
+ smoke_check_run_id TEXT NOT NULL DEFAULT '',
+ detail TEXT NOT NULL DEFAULT '',
+ error_message TEXT NOT NULL DEFAULT '',
+ started_at INTEGER NOT NULL,
+ ended_at INTEGER NOT NULL DEFAULT 0,
+ candidate_version TEXT NOT NULL DEFAULT '',
+ candidate_download_url TEXT NOT NULL DEFAULT '',
+ candidate_expected_digest TEXT NOT NULL DEFAULT '',
+ candidate_eligible_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX coding_agent_auto_updates_program_started_at ON coding_agent_auto_updates(program, started_at DESC);
+CREATE INDEX coding_agent_auto_updates_program_version_status ON coding_agent_auto_updates(program, to_version, status);
+`
+
 const (
 	autoUpdateCodingAgentPartName       = "triage_agent.auto_update_coding_agent"
 	autoUpdateCodingAgentActor          = "coding_agent_auto_update"
 	autoUpdatePlaybookPath              = "playbooks/update_coding_agent.yml"
 	autoUpdateProgramCodex              = "codex"
+	autoUpdateProgramGemini             = "gemini"
+	autoUpdateProgramGrok               = "grok"
+	antigravityLinuxManifestURL         = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json"
+	grokStableChannelURL                = "https://x.ai/cli/stable"
+	maxAutoUpdateManifestBytes          = 64 << 10
 	defaultAutoUpdateEveryDays          = 7
 	minAutoUpdateEveryDays              = 1
 	maxAutoUpdateEveryDays              = 365
@@ -89,6 +126,9 @@ var (
 	simpleSemverPattern         = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 	semverTokenInTextPattern    = regexp.MustCompile(`\b(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\b`)
 	codexWordPattern            = regexp.MustCompile(`(?i)\bcodex\b`)
+	geminiWordPattern           = regexp.MustCompile(`(?i)\b(gemini|agy|antigravity)\b`)
+	grokWordPattern             = regexp.MustCompile(`(?i)\bgrok\b`)
+	sha512HexPattern            = regexp.MustCompile(`^[0-9a-f]{128}$`)
 	autoUpdateLimitNodesPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}(,[A-Za-z0-9][A-Za-z0-9_.-]{0,62}){0,15}$`)
 )
 
@@ -195,7 +235,25 @@ func upgradeForCodingAgentAutoUpdate(tx *sql.Tx) error {
 		`DROP TABLE triage_agent_runs`,
 		`ALTER TABLE triage_agent_runs_new RENAME TO triage_agent_runs`,
 		triageAgentRunsStartedAtIndex,
-		codingAgentAutoUpdatesSchema,
+		codingAgentAutoUpdatesFormat11Schema,
+	} {
+		if _, err := tx.Exec(statement); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// upgradeForAutoUpdateWaitingCandidates is database format 12: adds waiting
+// candidate columns on coding_agent_auto_updates so single-latest release
+// feeds (such as Gemini's manifest and Grok's stable channel) retain a
+// discovered release across its cooldown window without starvation.
+func upgradeForAutoUpdateWaitingCandidates(tx *sql.Tx) error {
+	for _, statement := range []string{
+		`ALTER TABLE coding_agent_auto_updates ADD COLUMN candidate_version TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE coding_agent_auto_updates ADD COLUMN candidate_download_url TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE coding_agent_auto_updates ADD COLUMN candidate_expected_digest TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE coding_agent_auto_updates ADD COLUMN candidate_eligible_at INTEGER NOT NULL DEFAULT 0`,
 	} {
 		if _, err := tx.Exec(statement); err != nil {
 			return err
@@ -206,22 +264,26 @@ func upgradeForCodingAgentAutoUpdate(tx *sql.Tx) error {
 
 // CodingAgentAutoUpdate records one automatic coding-agent update attempt or check.
 type CodingAgentAutoUpdate struct {
-	ID              string     `json:"id"`
-	Program         string     `json:"program"`
-	FromVersion     string     `json:"from_version"`
-	FromDownloadURL string     `json:"from_download_url,omitempty"`
-	FromSHA256      string     `json:"from_sha256,omitempty"`
-	ToVersion       string     `json:"to_version"`
-	ToDownloadURL   string     `json:"to_download_url,omitempty"`
-	ToSHA256        string     `json:"to_sha256,omitempty"`
-	Status          string     `json:"status"`
-	AppliedCommitID string     `json:"applied_commit_id,omitempty"`
-	RollbackCommit  string     `json:"rollback_commit_id,omitempty"`
-	SmokeCheckRunID string     `json:"smoke_check_run_id,omitempty"`
-	Detail          string     `json:"detail,omitempty"`
-	ErrorMessage    string     `json:"error_message,omitempty"`
-	StartedAt       time.Time  `json:"started_at"`
-	EndedAt         *time.Time `json:"ended_at,omitempty"`
+	ID                      string     `json:"id"`
+	Program                 string     `json:"program"`
+	FromVersion             string     `json:"from_version"`
+	FromDownloadURL         string     `json:"from_download_url,omitempty"`
+	FromSHA256              string     `json:"from_sha256,omitempty"`
+	ToVersion               string     `json:"to_version"`
+	ToDownloadURL           string     `json:"to_download_url,omitempty"`
+	ToSHA256                string     `json:"to_sha256,omitempty"`
+	Status                  string     `json:"status"`
+	AppliedCommitID         string     `json:"applied_commit_id,omitempty"`
+	RollbackCommit          string     `json:"rollback_commit_id,omitempty"`
+	SmokeCheckRunID         string     `json:"smoke_check_run_id,omitempty"`
+	Detail                  string     `json:"detail,omitempty"`
+	ErrorMessage            string     `json:"error_message,omitempty"`
+	StartedAt               time.Time  `json:"started_at"`
+	EndedAt                 *time.Time `json:"ended_at,omitempty"`
+	CandidateVersion        string     `json:"candidate_version,omitempty"`
+	CandidateDownloadURL    string     `json:"candidate_download_url,omitempty"`
+	CandidateExpectedDigest string     `json:"candidate_expected_digest,omitempty"`
+	CandidateEligibleAt     *time.Time `json:"candidate_eligible_at,omitempty"`
 }
 
 func (u CodingAgentAutoUpdate) InProgress() bool {
@@ -258,16 +320,17 @@ func (u CodingAgentAutoUpdate) StateLabel() string {
 	}
 }
 
-const codingAgentAutoUpdateColumns = `id,program,from_version,from_download_url,from_sha256,to_version,to_download_url,to_sha256,status,applied_commit_id,rollback_commit_id,smoke_check_run_id,detail,error_message,started_at,ended_at`
+const codingAgentAutoUpdateColumns = `id,program,from_version,from_download_url,from_sha256,to_version,to_download_url,to_sha256,status,applied_commit_id,rollback_commit_id,smoke_check_run_id,detail,error_message,started_at,ended_at,candidate_version,candidate_download_url,candidate_expected_digest,candidate_eligible_at`
 
 func scanCodingAgentAutoUpdate(scanner interface{ Scan(...any) error }) (CodingAgentAutoUpdate, error) {
 	var u CodingAgentAutoUpdate
-	var startedAt, endedAt int64
+	var startedAt, endedAt, candidateEligibleAt int64
 	if err := scanner.Scan(
 		&u.ID, &u.Program, &u.FromVersion, &u.FromDownloadURL, &u.FromSHA256,
 		&u.ToVersion, &u.ToDownloadURL, &u.ToSHA256, &u.Status,
 		&u.AppliedCommitID, &u.RollbackCommit, &u.SmokeCheckRunID,
 		&u.Detail, &u.ErrorMessage, &startedAt, &endedAt,
+		&u.CandidateVersion, &u.CandidateDownloadURL, &u.CandidateExpectedDigest, &candidateEligibleAt,
 	); err != nil {
 		return CodingAgentAutoUpdate{}, err
 	}
@@ -278,7 +341,23 @@ func scanCodingAgentAutoUpdate(scanner interface{ Scan(...any) error }) (CodingA
 		t := time.Unix(endedAt, 0).UTC()
 		u.EndedAt = &t
 	}
+	if candidateEligibleAt > 0 {
+		t := time.Unix(candidateEligibleAt, 0).UTC()
+		u.CandidateEligibleAt = &t
+	}
 	return u, nil
+}
+
+func latestAnyCodingAgentAutoUpdate(ctx context.Context, tx rowQuerier) (*CodingAgentAutoUpdate, error) {
+	u, err := scanCodingAgentAutoUpdate(tx.QueryRowContext(ctx,
+		`SELECT `+codingAgentAutoUpdateColumns+` FROM coding_agent_auto_updates ORDER BY started_at DESC, id DESC LIMIT 1`))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
 }
 
 func latestCodingAgentAutoUpdate(ctx context.Context, tx rowQuerier, program string) (*CodingAgentAutoUpdate, error) {
@@ -291,6 +370,20 @@ func latestCodingAgentAutoUpdate(ctx context.Context, tx rowQuerier, program str
 		return nil, err
 	}
 	return &u, nil
+}
+
+func latestAppliedCodingAgentAutoUpdates(ctx context.Context, tx rowQuerier) (map[string]*CodingAgentAutoUpdate, error) {
+	out := make(map[string]*CodingAgentAutoUpdate, len(autoUpdateProgramSpecs))
+	for _, spec := range autoUpdateProgramSpecs {
+		u, err := latestAppliedCodingAgentAutoUpdate(ctx, tx, spec.program)
+		if err != nil {
+			return nil, err
+		}
+		if u != nil {
+			out[spec.program] = u
+		}
+	}
+	return out, nil
 }
 
 func latestAppliedCodingAgentAutoUpdate(ctx context.Context, tx rowQuerier, program string) (*CodingAgentAutoUpdate, error) {
@@ -395,18 +488,88 @@ func (a simpleSemver) String() string {
 	return fmt.Sprintf("%d.%d.%d", a.Major, a.Minor, a.Patch)
 }
 
-// isCodexFindingSupersededByAutoUpdate returns true when an open software
-// finding bullet describes Codex and every semantic version mentioned in that
-// bullet is at or below the latest applied automatic Codex update.
-func isCodexFindingSupersededByAutoUpdate(finding string, latestApplied *CodingAgentAutoUpdate) bool {
-	if latestApplied == nil || latestApplied.Status != autoUpdateStatusApplied || latestApplied.Program != autoUpdateProgramCodex {
+// autoUpdateProgramSpec describes one pinned coding agent that MMHotline can
+// automatically update through playbooks/update_coding_agent.yml.
+type autoUpdateProgramSpec struct {
+	program        string
+	title          string
+	findingPattern *regexp.Regexp
+	discover       func(a *App, ctx context.Context, curPin codingAgentPin, prevWaiting *autoUpdateWaitingCandidate, minAge time.Duration, now time.Time, rolledBack map[string]bool) (autoUpdateSelection, error)
+	verifyAndHash  func(a *App, ctx context.Context, cand *autoUpdateCandidate) error
+}
+
+var autoUpdateProgramSpecs = []autoUpdateProgramSpec{
+	{
+		program:        autoUpdateProgramCodex,
+		title:          "Codex",
+		findingPattern: codexWordPattern,
+		discover:       discoverCodexRelease,
+		verifyAndHash:  verifyGitHubReleaseArchiveSHA256,
+	},
+	{
+		program:        autoUpdateProgramGemini,
+		title:          "Gemini (Antigravity CLI, agy)",
+		findingPattern: geminiWordPattern,
+		discover:       discoverGeminiRelease,
+		verifyAndHash:  verifyGeminiReleaseArchive,
+	},
+	{
+		program:        autoUpdateProgramGrok,
+		title:          "Grok",
+		findingPattern: grokWordPattern,
+		discover:       discoverGrokRelease,
+		verifyAndHash:  verifyGrokReleaseBinary,
+	},
+}
+
+func findAutoUpdateProgram(program string) (autoUpdateProgramSpec, bool) {
+	for _, spec := range autoUpdateProgramSpecs {
+		if spec.program == program {
+			return spec, true
+		}
+	}
+	return autoUpdateProgramSpec{}, false
+}
+
+func isAutoUpdatableCodingAgent(program string) bool {
+	_, ok := findAutoUpdateProgram(program)
+	return ok
+}
+
+func autoUpdateProgramTitle(program string) string {
+	if spec, ok := findAutoUpdateProgram(program); ok {
+		return spec.title
+	}
+	return codingAgentTitle(program)
+}
+
+func autoUpdateProgramNamesText() string {
+	names := make([]string, 0, len(autoUpdateProgramSpecs))
+	for _, spec := range autoUpdateProgramSpecs {
+		names = append(names, spec.program)
+	}
+	if len(names) == 1 {
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + ", or " + names[len(names)-1]
+}
+
+// isCodingAgentFindingSupersededByAutoUpdate returns true when an open software
+// finding bullet describes latestApplied.Program and every semantic version
+// mentioned in that bullet is at or below the latest applied update.
+func isCodingAgentFindingSupersededByAutoUpdate(finding string, latestApplied *CodingAgentAutoUpdate) bool {
+	if latestApplied == nil || latestApplied.Status != autoUpdateStatusApplied {
+		return false
+	}
+	spec, ok := findAutoUpdateProgram(latestApplied.Program)
+	if !ok || spec.findingPattern == nil {
 		return false
 	}
 	appliedVer, ok := parseSimpleSemver(latestApplied.ToVersion)
 	if !ok {
 		return false
 	}
-	if !codexWordPattern.MatchString(finding) {
+	if !spec.findingPattern.MatchString(finding) {
 		return false
 	}
 	matches := semverTokenInTextPattern.FindAllString(finding, -1)
@@ -423,6 +586,23 @@ func isCodexFindingSupersededByAutoUpdate(finding string, latestApplied *CodingA
 		}
 	}
 	return true
+}
+
+func isFindingSupersededByAnyAutoUpdate(finding string, applied map[string]*CodingAgentAutoUpdate) bool {
+	for _, latest := range applied {
+		if isCodingAgentFindingSupersededByAutoUpdate(finding, latest) {
+			return true
+		}
+	}
+	return false
+}
+
+// isCodexFindingSupersededByAutoUpdate is retained as a helper for Codex tests.
+func isCodexFindingSupersededByAutoUpdate(finding string, latestApplied *CodingAgentAutoUpdate) bool {
+	if latestApplied == nil || latestApplied.Program != autoUpdateProgramCodex {
+		return false
+	}
+	return isCodingAgentFindingSupersededByAutoUpdate(finding, latestApplied)
 }
 
 type parsedGitHubReleaseURL struct {
@@ -640,17 +820,400 @@ func (a *App) fetchChecksumAssetSHA256(ctx context.Context, checksumURL, assetNa
 }
 
 type autoUpdateCandidate struct {
-	Version     string
-	Semver      simpleSemver
-	DownloadURL string
-	SHA256      string
-	PublishedAt time.Time
+	Version        string
+	Semver         simpleSemver
+	DownloadURL    string
+	SHA256         string
+	ExpectedDigest string
+	PublishedAt    time.Time
+}
+
+type autoUpdateWaitingCandidate struct {
+	Version        string
+	DownloadURL    string
+	ExpectedDigest string
+	EligibleAt     time.Time
 }
 
 type autoUpdateSelection struct {
 	Candidate          *autoUpdateCandidate
+	WaitingCandidate   *autoUpdateWaitingCandidate
 	NewestWaitingAge   string
 	NewestMajorSkipped string
+}
+
+func discoverCodexRelease(a *App, ctx context.Context, curPin codingAgentPin, _ *autoUpdateWaitingCandidate, minAge time.Duration, now time.Time, rolledBack map[string]bool) (autoUpdateSelection, error) {
+	parsedURL, err := parseGitHubReleaseDownloadURL(curPin.DownloadURL, curPin.Version)
+	if err != nil {
+		return autoUpdateSelection{}, err
+	}
+	releases, err := a.fetchGitHubReleases(ctx, parsedURL.Owner, parsedURL.Repo, minAge, now)
+	if err != nil {
+		return autoUpdateSelection{}, err
+	}
+	return selectAutoUpdateCandidate(
+		ctx, releases, curPin.DownloadURL, parsedURL,
+		minAge, now, rolledBack, a.fetchChecksumAssetSHA256,
+	), nil
+}
+
+func verifyGitHubReleaseArchiveSHA256(a *App, ctx context.Context, cand *autoUpdateCandidate) error {
+	return a.verifyProposalArtifactSHA256(ctx, cand.DownloadURL, cand.SHA256)
+}
+
+func (a *App) fetchReleaseLastModified(ctx context.Context, downloadURL string) (time.Time, error) {
+	client, err := a.proposalArtifactHTTPClient(downloadURL)
+	if err != nil {
+		return time.Time{}, err
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, autoUpdateAPITimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodHead, downloadURL, nil)
+	if err != nil {
+		return time.Time{}, err
+	}
+	req.Header.Set("User-Agent", "MMHotline-Coding-Agent-Auto-Updater")
+	resp, err := client.Do(req)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("HEAD %s: %w", downloadURL, err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return time.Time{}, fmt.Errorf("HEAD %s: HTTP %d", downloadURL, resp.StatusCode)
+	}
+	lastMod := strings.TrimSpace(resp.Header.Get("Last-Modified"))
+	if lastMod == "" {
+		return time.Time{}, fmt.Errorf("HEAD %s: missing Last-Modified header", downloadURL)
+	}
+	publishedAt, err := http.ParseTime(lastMod)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("HEAD %s: invalid Last-Modified %q: %w", downloadURL, lastMod, err)
+	}
+	return publishedAt.UTC(), nil
+}
+
+type antigravityManifest struct {
+	Version string `json:"version"`
+	URL     string `json:"url"`
+	SHA512  string `json:"sha512"`
+}
+
+func discoverGeminiRelease(a *App, ctx context.Context, curPin codingAgentPin, prevWaiting *autoUpdateWaitingCandidate, minAge time.Duration, now time.Time, rolledBack map[string]bool) (autoUpdateSelection, error) {
+	curVer, ok := parseSimpleSemver(curPin.Version)
+	if !ok {
+		return autoUpdateSelection{}, fmt.Errorf("gemini version %q is not a simple X.Y.Z semantic version", curPin.Version)
+	}
+	client := a.gitHubReleasesHTTPClient()
+	reqCtx, cancel := context.WithTimeout(ctx, autoUpdateAPITimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, antigravityLinuxManifestURL, nil)
+	if err != nil {
+		return autoUpdateSelection{}, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "MMHotline-Coding-Agent-Auto-Updater")
+	resp, err := client.Do(req)
+	if err != nil {
+		return autoUpdateSelection{}, fmt.Errorf("fetch Antigravity Linux manifest: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return autoUpdateSelection{}, fmt.Errorf("fetch Antigravity Linux manifest: HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAutoUpdateManifestBytes+1))
+	if err != nil {
+		return autoUpdateSelection{}, fmt.Errorf("read Antigravity Linux manifest: %w", err)
+	}
+	if len(raw) > maxAutoUpdateManifestBytes {
+		return autoUpdateSelection{}, errors.New("Antigravity Linux manifest exceeded 64 KiB limit")
+	}
+	var manifest antigravityManifest
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return autoUpdateSelection{}, fmt.Errorf("parse Antigravity Linux manifest: %w", err)
+	}
+	latestVer, ok := parseSimpleSemver(manifest.Version)
+	if !ok {
+		return autoUpdateSelection{}, fmt.Errorf("Antigravity Linux manifest version %q is not a simple X.Y.Z semantic version", manifest.Version)
+	}
+	sha512Sum := strings.ToLower(strings.TrimSpace(manifest.SHA512))
+	if !sha512HexPattern.MatchString(sha512Sum) {
+		return autoUpdateSelection{}, errors.New("Antigravity Linux manifest sha512 must be 128 lowercase hexadecimal characters")
+	}
+	manifestURL := strings.TrimSpace(manifest.URL)
+	if err := sameUpstreamReleaseRepo(curPin.DownloadURL, manifestURL); err != nil {
+		return autoUpdateSelection{}, fmt.Errorf("Antigravity Linux manifest url: %w", err)
+	}
+	var publishedAt time.Time
+	if latestVer.Compare(curVer) > 0 && latestVer.Major == curVer.Major && !rolledBack[latestVer.String()] {
+		publishedAt, err = a.fetchReleaseLastModified(ctx, manifestURL)
+		if err != nil {
+			return autoUpdateSelection{}, err
+		}
+	}
+	return selectSingleLatestCandidate(
+		curPin, latestVer, manifestURL, "sha512:"+sha512Sum, publishedAt,
+		prevWaiting, minAge, now, rolledBack,
+	), nil
+}
+
+func verifyGeminiReleaseArchive(a *App, ctx context.Context, cand *autoUpdateCandidate) error {
+	expectedSHA512, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(cand.ExpectedDigest)), "sha512:")
+	if !ok || !sha512HexPattern.MatchString(expectedSHA512) {
+		return errors.New("missing expected sha512 digest from Antigravity manifest")
+	}
+	client, err := a.proposalArtifactHTTPClient(cand.DownloadURL)
+	if err != nil {
+		return err
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, proposalDownloadTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, cand.DownloadURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "MMHotline-Coding-Agent-Auto-Updater")
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("download %s: %w", cand.DownloadURL, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("download %s: unexpected HTTP status %d", cand.DownloadURL, resp.StatusCode)
+	}
+	h512 := sha512.New()
+	h256 := sha256.New()
+	n, err := io.Copy(io.MultiWriter(h512, h256), io.LimitReader(resp.Body, maxProposalArtifactBytes+1))
+	if err != nil {
+		return fmt.Errorf("read %s: %w", cand.DownloadURL, err)
+	}
+	if n > maxProposalArtifactBytes {
+		return fmt.Errorf("download %s exceeds maximum allowed size (%d MiB)", cand.DownloadURL, maxProposalArtifactBytes/(1<<20))
+	}
+	actualSHA512 := hex.EncodeToString(h512.Sum(nil))
+	if actualSHA512 != expectedSHA512 {
+		return fmt.Errorf("SHA-512 mismatch for %s: downloaded %s, manifest %s", cand.DownloadURL, actualSHA512, expectedSHA512)
+	}
+	cand.SHA256 = hex.EncodeToString(h256.Sum(nil))
+	return nil
+}
+
+func parseGrokDownloadURLTemplate(rawURL, currentVersion string) (prefix, suffix string, err error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return "", "", fmt.Errorf("parse grok download_url: %w", err)
+	}
+	if u.Scheme != "https" || strings.ToLower(u.Hostname()) != "x.ai" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", "", errors.New("grok download_url must be an https://x.ai/cli/ release URL")
+	}
+	if !strings.HasPrefix(u.Path, "/cli/grok-") {
+		return "", "", errors.New("grok download_url must start with https://x.ai/cli/grok-")
+	}
+	marker := "grok-" + currentVersion + "-"
+	idx := strings.Index(rawURL, marker)
+	if idx < 0 {
+		return "", "", fmt.Errorf("grok download_url %q does not contain version %q", rawURL, currentVersion)
+	}
+	return rawURL[:idx] + "grok-", rawURL[idx+len(marker)-1:], nil
+}
+
+func discoverGrokRelease(a *App, ctx context.Context, curPin codingAgentPin, prevWaiting *autoUpdateWaitingCandidate, minAge time.Duration, now time.Time, rolledBack map[string]bool) (autoUpdateSelection, error) {
+	curVer, ok := parseSimpleSemver(curPin.Version)
+	if !ok {
+		return autoUpdateSelection{}, fmt.Errorf("grok version %q is not a simple X.Y.Z semantic version", curPin.Version)
+	}
+	urlPrefix, urlSuffix, err := parseGrokDownloadURLTemplate(curPin.DownloadURL, curPin.Version)
+	if err != nil {
+		return autoUpdateSelection{}, err
+	}
+	client := a.gitHubReleasesHTTPClient()
+	reqCtx, cancel := context.WithTimeout(ctx, autoUpdateAPITimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, grokStableChannelURL, nil)
+	if err != nil {
+		return autoUpdateSelection{}, err
+	}
+	req.Header.Set("User-Agent", "MMHotline-Coding-Agent-Auto-Updater")
+	resp, err := client.Do(req)
+	if err != nil {
+		return autoUpdateSelection{}, fmt.Errorf("fetch Grok stable channel version: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return autoUpdateSelection{}, fmt.Errorf("fetch Grok stable channel version: HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAutoUpdateManifestBytes+1))
+	if err != nil {
+		return autoUpdateSelection{}, fmt.Errorf("read Grok stable channel version: %w", err)
+	}
+	if len(raw) > maxAutoUpdateManifestBytes {
+		return autoUpdateSelection{}, errors.New("Grok stable channel response exceeded 64 KiB limit")
+	}
+	verLine := strings.TrimSpace(strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")[0])
+	latestVer, ok := parseSimpleSemver(verLine)
+	if !ok {
+		return autoUpdateSelection{}, fmt.Errorf("Grok stable channel version %q is not a simple X.Y.Z semantic version", verLine)
+	}
+	candidateURL := urlPrefix + latestVer.String() + urlSuffix
+	if err := sameUpstreamReleaseRepo(curPin.DownloadURL, candidateURL); err != nil {
+		return autoUpdateSelection{}, fmt.Errorf("Grok release url: %w", err)
+	}
+	var publishedAt time.Time
+	if latestVer.Compare(curVer) > 0 && latestVer.Major == curVer.Major && !rolledBack[latestVer.String()] {
+		publishedAt, err = a.fetchReleaseLastModified(ctx, candidateURL)
+		if err != nil {
+			return autoUpdateSelection{}, err
+		}
+	}
+	return selectSingleLatestCandidate(
+		curPin, latestVer, candidateURL, "", publishedAt,
+		prevWaiting, minAge, now, rolledBack,
+	), nil
+}
+
+func parseGoogHashMD5(headers []string) ([]byte, bool, error) {
+	for _, h := range headers {
+		for _, part := range strings.Split(h, ",") {
+			token := strings.TrimSpace(part)
+			if b64, ok := strings.CutPrefix(token, "md5="); ok {
+				decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(b64))
+				if err != nil || len(decoded) != md5.Size {
+					return nil, false, fmt.Errorf("invalid x-goog-hash md5 value %q", b64)
+				}
+				return decoded, true, nil
+			}
+		}
+	}
+	return nil, false, nil
+}
+
+func verifyGrokReleaseBinary(a *App, ctx context.Context, cand *autoUpdateCandidate) error {
+	client, err := a.proposalArtifactHTTPClient(cand.DownloadURL)
+	if err != nil {
+		return err
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, proposalDownloadTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, cand.DownloadURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "MMHotline-Coding-Agent-Auto-Updater")
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("download %s: %w", cand.DownloadURL, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("download %s: unexpected HTTP status %d", cand.DownloadURL, resp.StatusCode)
+	}
+	expectedMD5, hasMD5, err := parseGoogHashMD5(resp.Header.Values("x-goog-hash"))
+	if err != nil {
+		return fmt.Errorf("download %s: %w", cand.DownloadURL, err)
+	}
+	if !hasMD5 {
+		return fmt.Errorf("download %s missing required x-goog-hash md5 digest", cand.DownloadURL)
+	}
+	hMD5 := md5.New()
+	h256 := sha256.New()
+	n, err := io.Copy(io.MultiWriter(hMD5, h256), io.LimitReader(resp.Body, maxProposalArtifactBytes+1))
+	if err != nil {
+		return fmt.Errorf("read %s: %w", cand.DownloadURL, err)
+	}
+	if n > maxProposalArtifactBytes {
+		return fmt.Errorf("download %s exceeds maximum allowed size (%d MiB)", cand.DownloadURL, maxProposalArtifactBytes/(1<<20))
+	}
+	if n == 0 {
+		return fmt.Errorf("download %s returned empty body", cand.DownloadURL)
+	}
+	if !bytes.Equal(hMD5.Sum(nil), expectedMD5) {
+		return fmt.Errorf("x-goog-hash MD5 mismatch for %s", cand.DownloadURL)
+	}
+	cand.SHA256 = hex.EncodeToString(h256.Sum(nil))
+	return nil
+}
+
+// selectSingleLatestCandidate chooses an update from a single-latest upstream
+// feed (such as Antigravity's manifest or x.ai's stable channel) without
+// starving behind minReleaseAge when upstream ships frequently.
+func selectSingleLatestCandidate(
+	curPin codingAgentPin,
+	latestVer simpleSemver,
+	latestURL string,
+	latestExpectedDigest string,
+	latestPublishedAt time.Time,
+	prevWaiting *autoUpdateWaitingCandidate,
+	minReleaseAge time.Duration,
+	now time.Time,
+	rolledBack map[string]bool,
+) autoUpdateSelection {
+	curVer, ok := parseSimpleSemver(curPin.Version)
+	if !ok {
+		return autoUpdateSelection{}
+	}
+
+	// Check whether a previously retained waiting candidate is still valid for
+	// this current pin and has now matured past its cooldown.
+	var validPrev *autoUpdateWaitingCandidate
+	var prevSemver simpleSemver
+	if prevWaiting != nil && prevWaiting.Version != "" && prevWaiting.DownloadURL != "" {
+		if pv, ok := parseSimpleSemver(prevWaiting.Version); ok &&
+			pv.Compare(curVer) > 0 &&
+			pv.Major == curVer.Major &&
+			!rolledBack[pv.String()] &&
+			sameUpstreamReleaseRepo(curPin.DownloadURL, prevWaiting.DownloadURL) == nil {
+			validPrev = prevWaiting
+			prevSemver = pv
+		}
+	}
+
+	var sel autoUpdateSelection
+	if latestVer.Compare(curVer) > 0 {
+		switch {
+		case latestVer.Major != curVer.Major:
+			sel.NewestMajorSkipped = latestVer.String()
+		case !rolledBack[latestVer.String()] && sameUpstreamReleaseRepo(curPin.DownloadURL, latestURL) == nil:
+			eligibleAt := latestPublishedAt.Add(minReleaseAge)
+			if minReleaseAge == 0 || !eligibleAt.After(now) {
+				sel.Candidate = &autoUpdateCandidate{
+					Version:        latestVer.String(),
+					Semver:         latestVer,
+					DownloadURL:    latestURL,
+					ExpectedDigest: latestExpectedDigest,
+					PublishedAt:    latestPublishedAt,
+				}
+				return sel
+			}
+			sel.NewestWaitingAge = latestVer.String()
+			sel.WaitingCandidate = &autoUpdateWaitingCandidate{
+				Version:        latestVer.String(),
+				DownloadURL:    latestURL,
+				ExpectedDigest: latestExpectedDigest,
+				EligibleAt:     eligibleAt,
+			}
+		}
+	}
+
+	if validPrev != nil {
+		if !validPrev.EligibleAt.After(now) {
+			sel.Candidate = &autoUpdateCandidate{
+				Version:        validPrev.Version,
+				Semver:         prevSemver,
+				DownloadURL:    validPrev.DownloadURL,
+				ExpectedDigest: validPrev.ExpectedDigest,
+			}
+			sel.WaitingCandidate = nil
+			return sel
+		}
+		// Keep the earliest maturing waiting candidate so frequent upstream
+		// releases never push out the cooldown deadline forever.
+		if sel.WaitingCandidate == nil || validPrev.EligibleAt.Before(sel.WaitingCandidate.EligibleAt) {
+			sel.WaitingCandidate = validPrev
+			if sel.NewestWaitingAge == "" {
+				sel.NewestWaitingAge = validPrev.Version
+			}
+		}
+	}
+	return sel
 }
 
 func selectAutoUpdateCandidate(
@@ -755,36 +1318,36 @@ func selectAutoUpdateCandidate(
 
 // --- Surgical in-place YAML pin reading & editing ---
 
-type codexPin struct {
+type codingAgentPin struct {
 	Version     string
 	DownloadURL string
 	SHA256      string
 }
 
-func readCodexPinFromMMXProjectSettings(raw []byte) (codexPin, error) {
+func readCodingAgentPinFromMMXProjectSettings(raw []byte, program string) (codingAgentPin, error) {
 	m, err := decodeSingleYAMLMapping(raw, "mmx_project_settings.yml")
 	if err != nil {
-		return codexPin{}, err
+		return codingAgentPin{}, err
 	}
 	varsMap, ok := m["vars"].(map[string]any)
 	if !ok {
-		return codexPin{}, errors.New("mmx_project_settings.yml has no vars mapping")
+		return codingAgentPin{}, errors.New("mmx_project_settings.yml has no vars mapping")
 	}
 	softMap, ok := varsMap["stack_software"].(map[string]any)
 	if !ok {
-		return codexPin{}, errors.New("mmx_project_settings.yml has no vars.stack_software mapping")
+		return codingAgentPin{}, errors.New("mmx_project_settings.yml has no vars.stack_software mapping")
 	}
-	codexMap, ok := softMap[autoUpdateProgramCodex].(map[string]any)
+	progMap, ok := softMap[program].(map[string]any)
 	if !ok {
-		return codexPin{}, errors.New("mmx_project_settings.yml has no vars.stack_software.codex mapping")
+		return codingAgentPin{}, fmt.Errorf("mmx_project_settings.yml has no vars.stack_software.%s mapping", program)
 	}
-	ver, ok1 := codexMap["version"].(string)
-	dl, ok2 := codexMap["download_url"].(string)
-	sha, ok3 := codexMap["sha256"].(string)
+	ver, ok1 := progMap["version"].(string)
+	dl, ok2 := progMap["download_url"].(string)
+	sha, ok3 := progMap["sha256"].(string)
 	if !ok1 || !ok2 || !ok3 || ver == "" || dl == "" || sha == "" {
-		return codexPin{}, errors.New("vars.stack_software.codex must define string version, download_url, and sha256")
+		return codingAgentPin{}, fmt.Errorf("vars.stack_software.%s must define string version, download_url, and sha256", program)
 	}
-	return codexPin{Version: ver, DownloadURL: dl, SHA256: sha}, nil
+	return codingAgentPin{Version: ver, DownloadURL: dl, SHA256: sha}, nil
 }
 
 func yamlMappingLookup(mapping *yaml.Node, key string) *yaml.Node {
@@ -815,10 +1378,10 @@ func formatYAMLScalarValue(style yaml.Style, value string) string {
 	}
 }
 
-// rewriteCodexPinInMMXProjectSettings surgically replaces ONLY the three scalar
-// values (version, download_url, sha256) under vars.stack_software.codex,
+// rewriteCodingAgentPinInMMXProjectSettings surgically replaces ONLY the three
+// scalar values (version, download_url, sha256) under vars.stack_software.<program>,
 // preserving all comments, blank lines, indentation, and key ordering.
-func rewriteCodexPinInMMXProjectSettings(raw []byte, target codexPin) ([]byte, error) {
+func rewriteCodingAgentPinInMMXProjectSettings(raw []byte, program string, target codingAgentPin) ([]byte, error) {
 	if err := validateProposalVersion(target.Version); err != nil {
 		return nil, err
 	}
@@ -837,12 +1400,12 @@ func rewriteCodexPinInMMXProjectSettings(raw []byte, target codexPin) ([]byte, e
 	}
 	varsNode := yamlMappingLookup(doc.Content[0], "vars")
 	softNode := yamlMappingLookup(varsNode, "stack_software")
-	codexNode := yamlMappingLookup(softNode, autoUpdateProgramCodex)
-	if codexNode == nil || codexNode.Kind != yaml.MappingNode {
-		return nil, errors.New("mmx_project_settings.yml has no vars.stack_software.codex mapping")
+	progNode := yamlMappingLookup(softNode, program)
+	if progNode == nil || progNode.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("mmx_project_settings.yml has no vars.stack_software.%s mapping", program)
 	}
-	if codexNode.Style&yaml.FlowStyle != 0 {
-		return nil, errors.New("vars.stack_software.codex must use block YAML mapping style for surgical updates")
+	if progNode.Style&yaml.FlowStyle != 0 {
+		return nil, fmt.Errorf("vars.stack_software.%s must use block YAML mapping style for surgical updates", program)
 	}
 
 	replacements := map[string]string{
@@ -859,15 +1422,15 @@ func rewriteCodexPinInMMXProjectSettings(raw []byte, target codexPin) ([]byte, e
 	var edits []lineEdit
 	seenLines := map[int]bool{}
 	for _, key := range []string{"version", "download_url", "sha256"} {
-		valNode := yamlMappingLookup(codexNode, key)
+		valNode := yamlMappingLookup(progNode, key)
 		if valNode == nil || valNode.Kind != yaml.ScalarNode {
-			return nil, fmt.Errorf("vars.stack_software.codex.%s must be a scalar value", key)
+			return nil, fmt.Errorf("vars.stack_software.%s.%s must be a scalar value", program, key)
 		}
 		if valNode.Line <= 0 {
-			return nil, fmt.Errorf("vars.stack_software.codex.%s has no source line", key)
+			return nil, fmt.Errorf("vars.stack_software.%s.%s has no source line", program, key)
 		}
 		if seenLines[valNode.Line] {
-			return nil, errors.New("vars.stack_software.codex fields must be on separate lines")
+			return nil, fmt.Errorf("vars.stack_software.%s fields must be on separate lines", program)
 		}
 		seenLines[valNode.Line] = true
 		edits = append(edits, lineEdit{
@@ -885,7 +1448,7 @@ func rewriteCodexPinInMMXProjectSettings(raw []byte, target codexPin) ([]byte, e
 	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
 	for _, ed := range edits {
 		if ed.lineIdx < 0 || ed.lineIdx >= len(lines) {
-			return nil, fmt.Errorf("vars.stack_software.codex.%s line out of range", ed.key)
+			return nil, fmt.Errorf("vars.stack_software.%s.%s line out of range", program, ed.key)
 		}
 		line := lines[ed.lineIdx]
 		colonIdx := strings.Index(line, ed.key+":")
@@ -897,7 +1460,7 @@ func rewriteCodexPinInMMXProjectSettings(raw []byte, target codexPin) ([]byte, e
 		comment := ""
 		valStart := ed.valNode.Column - 1
 		if valStart < 0 || valStart > len(line) {
-			return nil, fmt.Errorf("unexpected column for vars.stack_software.codex.%s", ed.key)
+			return nil, fmt.Errorf("unexpected column for vars.stack_software.%s.%s", program, ed.key)
 		}
 		if ed.valNode.LineComment != "" {
 			if idx := strings.LastIndex(line, ed.valNode.LineComment); idx > valStart {
@@ -916,20 +1479,20 @@ func rewriteCodexPinInMMXProjectSettings(raw []byte, target codexPin) ([]byte, e
 	}
 
 	edited := []byte(strings.Join(lines, lineEnding))
-	// Independently verify the edited file changed ONLY vars.stack_software.codex!
+	// Independently verify the edited file changed ONLY vars.stack_software.<program>!
 	updates, err := validateMMXProjectSettingsChange(raw, edited)
 	if err != nil {
 		return nil, fmt.Errorf("surgical edit failed validation: %w", err)
 	}
-	if len(updates) != 1 || updates[0].Program != autoUpdateProgramCodex {
-		return nil, errors.New("surgical edit must change only vars.stack_software.codex")
+	if len(updates) != 1 || updates[0].Program != program {
+		return nil, fmt.Errorf("surgical edit must change only vars.stack_software.%s", program)
 	}
-	afterPin, err := readCodexPinFromMMXProjectSettings(edited)
+	afterPin, err := readCodingAgentPinFromMMXProjectSettings(edited, program)
 	if err != nil {
 		return nil, err
 	}
 	if afterPin != target {
-		return nil, errors.New("surgical edit did not produce the exact target codex pin")
+		return nil, fmt.Errorf("surgical edit did not produce the exact target %s pin", program)
 	}
 	return edited, nil
 }
@@ -951,7 +1514,7 @@ func (a *App) nextCodingAgentAutoUpdateDeadline(ctx context.Context, tx *sql.Tx,
 	if errors.Is(err, sql.ErrNoRows) {
 		return time.Time{}, nil
 	}
-	if err != nil || codingAgent != autoUpdateProgramCodex {
+	if err != nil || !isAutoUpdatableCodingAgent(codingAgent) {
 		return time.Time{}, err
 	}
 
@@ -966,7 +1529,7 @@ func (a *App) nextCodingAgentAutoUpdateDeadline(ctx context.Context, tx *sql.Tx,
 	// Unfinished updates (pushing/deploying/verifying/rolling_back) ALWAYS
 	// take precedence over the periodic schedule, even if auto_update_coding_agent
 	// was later turned off, so an unverified install is never abandoned.
-	unfinished, err := unfinishedCodingAgentAutoUpdate(ctx, tx, autoUpdateProgramCodex)
+	unfinished, err := unfinishedCodingAgentAutoUpdate(ctx, tx, codingAgent)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -984,7 +1547,7 @@ func (a *App) nextCodingAgentAutoUpdateDeadline(ctx context.Context, tx *sql.Tx,
 	if !retryNotBefore.IsZero() && retryNotBefore.After(now) {
 		return retryNotBefore, nil
 	}
-	latest, err := latestCodingAgentAutoUpdate(ctx, tx, autoUpdateProgramCodex)
+	latest, err := latestCodingAgentAutoUpdate(ctx, tx, codingAgent)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -1000,7 +1563,14 @@ func (a *App) nextCodingAgentAutoUpdateDeadline(ctx context.Context, tx *sql.Tx,
 			interval = autoUpdateTransientRetryDelay
 		}
 	}
-	return latest.StartedAt.Add(interval), nil
+	next := latest.StartedAt.Add(interval)
+	// When a single-latest feed discovered a newer release still inside its
+	// cooldown, wake up once that candidate matures instead of waiting a full
+	// interval and risking starvation behind newer releases.
+	if latest.Status == autoUpdateStatusUpToDate && latest.CandidateEligibleAt != nil && latest.CandidateVersion != "" && latest.CandidateEligibleAt.Before(next) {
+		next = *latest.CandidateEligibleAt
+	}
+	return next, nil
 }
 
 // DriveCodingAgentAutoUpdate starts reconciliation of any unfinished coding
@@ -1011,6 +1581,7 @@ func (a *App) DriveCodingAgentAutoUpdate(ctx context.Context) error {
 	}
 	now := a.Now().UTC()
 	var shouldRun bool
+	var codingAgent string
 	var cfg *CodingAgentAutoUpdateSettings
 	var hasUnfinished bool
 	err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
@@ -1018,7 +1589,16 @@ func (a *App) DriveCodingAgentAutoUpdate(ctx context.Context) error {
 		if err != nil || deadline.IsZero() || deadline.After(now) {
 			return err
 		}
-		unfinished, err := unfinishedCodingAgentAutoUpdate(ctx, tx, autoUpdateProgramCodex)
+		if err := tx.QueryRowContext(ctx, `SELECT coding_agent FROM triage_agent_setup WHERE id=1`).Scan(&codingAgent); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		if !isAutoUpdatableCodingAgent(codingAgent) {
+			return nil
+		}
+		unfinished, err := unfinishedCodingAgentAutoUpdate(ctx, tx, codingAgent)
 		if err != nil {
 			return err
 		}
@@ -1032,6 +1612,10 @@ func (a *App) DriveCodingAgentAutoUpdate(ctx context.Context) error {
 	})
 	if err != nil || !shouldRun {
 		return err
+	}
+	spec, ok := findAutoUpdateProgram(codingAgent)
+	if !ok {
+		return nil
 	}
 	a.autoUpdates.mu.Lock()
 	if a.autoUpdates.inFlight {
@@ -1057,7 +1641,7 @@ func (a *App) DriveCodingAgentAutoUpdate(ctx context.Context) error {
 				a.teamDeadline.changed()
 			}
 		}()
-		_, _ = a.runOrReconcileCodingAgentAutoUpdate(ctx, effectiveCfg, false)
+		_, _ = a.runOrReconcileCodingAgentAutoUpdate(ctx, spec, effectiveCfg, false)
 	})
 	return nil
 }
@@ -1086,8 +1670,9 @@ func (a *App) RunCodingAgentAutoUpdateNow(ctx context.Context, p Principal) (Cod
 	}); err != nil {
 		return CodingAgentAutoUpdate{}, err
 	}
-	if codingAgent != autoUpdateProgramCodex {
-		return CodingAgentAutoUpdate{}, fmt.Errorf("%w: automatic coding agent updates only apply when triage_agent.coding_agent is codex (Claude Code updates through apt)", ErrInvalid)
+	spec, ok := findAutoUpdateProgram(codingAgent)
+	if !ok {
+		return CodingAgentAutoUpdate{}, fmt.Errorf("%w: automatic coding agent updates only apply when triage_agent.coding_agent is %s (Claude Code updates through apt)", ErrInvalid, autoUpdateProgramNamesText())
 	}
 	a.triageAgent.mu.Lock()
 	sandboxReady := a.triageAgent.runSocketPath != "" && a.triageAgent.proxySocketPath != ""
@@ -1125,7 +1710,7 @@ func (a *App) RunCodingAgentAutoUpdateNow(ctx context.Context, p Principal) (Cod
 		}
 	}()
 
-	return a.runOrReconcileCodingAgentAutoUpdate(ctx, effectiveCfg, true)
+	return a.runOrReconcileCodingAgentAutoUpdate(ctx, spec, effectiveCfg, true)
 }
 
 func (a *App) setAutoUpdateRetryAfter(d time.Duration) {
@@ -1181,16 +1766,21 @@ func (a *App) recordAutoUpdateCommitApproval(ctx context.Context, pushedCommit, 
 }
 
 func (a *App) updateAutoUpdateRow(ctx context.Context, u CodingAgentAutoUpdate) error {
-	var endedAt int64
+	var endedAt, candidateEligibleAt int64
 	if u.EndedAt != nil {
 		endedAt = u.EndedAt.Unix()
 	}
+	if u.CandidateEligibleAt != nil {
+		candidateEligibleAt = u.CandidateEligibleAt.Unix()
+	}
 	return a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
-			`UPDATE coding_agent_auto_updates SET to_version=?,to_download_url=?,to_sha256=?,status=?,applied_commit_id=?,rollback_commit_id=?,smoke_check_run_id=?,detail=?,error_message=?,ended_at=? WHERE id=?`,
+			`UPDATE coding_agent_auto_updates SET to_version=?,to_download_url=?,to_sha256=?,status=?,applied_commit_id=?,rollback_commit_id=?,smoke_check_run_id=?,detail=?,error_message=?,ended_at=?,candidate_version=?,candidate_download_url=?,candidate_expected_digest=?,candidate_eligible_at=? WHERE id=?`,
 			u.ToVersion, u.ToDownloadURL, u.ToSHA256, u.Status,
 			u.AppliedCommitID, u.RollbackCommit, u.SmokeCheckRunID,
-			u.Detail, u.ErrorMessage, endedAt, u.ID)
+			u.Detail, u.ErrorMessage, endedAt,
+			u.CandidateVersion, u.CandidateDownloadURL, u.CandidateExpectedDigest, candidateEligibleAt,
+			u.ID)
 		return err
 	})
 }
@@ -1213,9 +1803,9 @@ func (a *App) notifyAutoUpdateAlert(ctx context.Context, severity, title, messag
 	}
 }
 
-func (a *App) supersedeOpenCodexProposals(ctx context.Context, repoDir, appliedVersion string, now time.Time) {
+func (a *App) supersedeOpenCodingAgentProposals(ctx context.Context, repoDir, program, appliedVersion string, now time.Time) {
 	applied := &CodingAgentAutoUpdate{
-		Program:   autoUpdateProgramCodex,
+		Program:   program,
 		Status:    autoUpdateStatusApplied,
 		ToVersion: appliedVersion,
 	}
@@ -1232,7 +1822,7 @@ func (a *App) supersedeOpenCodexProposals(ctx context.Context, repoDir, appliedV
 				rows.Close()
 				return err
 			}
-			if isCodexFindingSupersededByAutoUpdate(key+" "+fid+" "+title, applied) {
+			if isCodingAgentFindingSupersededByAutoUpdate(key+" "+fid+" "+title, applied) {
 				ids = append(ids, id)
 				if ref != "" {
 					refsToDelete = append(refsToDelete, ref)
@@ -1249,7 +1839,7 @@ func (a *App) supersedeOpenCodexProposals(ctx context.Context, repoDir, appliedV
 		}
 		return nil
 	}); err != nil {
-		fmt.Fprintf(os.Stderr, "mmhotline: could not supersede open codex proposals: %s\n", err)
+		fmt.Fprintf(os.Stderr, "mmhotline: could not supersede open %s proposals: %s\n", program, err)
 		return
 	}
 	for _, ref := range refsToDelete {
@@ -1257,7 +1847,7 @@ func (a *App) supersedeOpenCodexProposals(ctx context.Context, repoDir, appliedV
 	}
 }
 
-func (a *App) runOrReconcileCodingAgentAutoUpdate(ctx context.Context, cfg CodingAgentAutoUpdateSettings, manual bool) (CodingAgentAutoUpdate, error) {
+func (a *App) runOrReconcileCodingAgentAutoUpdate(ctx context.Context, spec autoUpdateProgramSpec, cfg CodingAgentAutoUpdateSettings, manual bool) (CodingAgentAutoUpdate, error) {
 	a.proposals.applyMu.Lock()
 	defer a.proposals.applyMu.Unlock()
 
@@ -1269,7 +1859,7 @@ func (a *App) runOrReconcileCodingAgentAutoUpdate(ctx context.Context, cfg Codin
 	var current *CodingAgentAutoUpdate
 	if err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
 		var err error
-		current, err = unfinishedCodingAgentAutoUpdate(ctx, tx, autoUpdateProgramCodex)
+		current, err = unfinishedCodingAgentAutoUpdate(ctx, tx, spec.program)
 		return err
 	}); err != nil {
 		return CodingAgentAutoUpdate{}, err
@@ -1277,7 +1867,7 @@ func (a *App) runOrReconcileCodingAgentAutoUpdate(ctx context.Context, cfg Codin
 
 	if current == nil {
 		var err error
-		current, err = a.discoverAndStartCodexAutoUpdate(ctx, repoDir, cfg)
+		current, err = a.discoverAndStartCodingAgentAutoUpdate(ctx, spec, repoDir, cfg)
 		if err != nil || current == nil {
 			if current != nil {
 				return *current, err
@@ -1289,10 +1879,10 @@ func (a *App) runOrReconcileCodingAgentAutoUpdate(ctx context.Context, cfg Codin
 		}
 	}
 
-	return a.advanceCodexAutoUpdate(ctx, repoDir, cfg, *current, manual)
+	return a.advanceCodingAgentAutoUpdate(ctx, spec, repoDir, cfg, *current, manual)
 }
 
-func (a *App) discoverAndStartCodexAutoUpdate(ctx context.Context, repoDir string, cfg CodingAgentAutoUpdateSettings) (*CodingAgentAutoUpdate, error) {
+func (a *App) discoverAndStartCodingAgentAutoUpdate(ctx context.Context, spec autoUpdateProgramSpec, repoDir string, cfg CodingAgentAutoUpdateSettings) (*CodingAgentAutoUpdate, error) {
 	now := a.Now().UTC()
 	trustedCommit, err := systemsrepository.CurrentTrustedCommit(ctx, repoDir, a.trustedCommit(nil))
 	if err != nil {
@@ -1304,7 +1894,7 @@ func (a *App) discoverAndStartCodexAutoUpdate(ctx context.Context, repoDir strin
 	} else if !ok {
 		u := CodingAgentAutoUpdate{
 			ID:           NewID(),
-			Program:      autoUpdateProgramCodex,
+			Program:      spec.program,
 			FromVersion:  "",
 			ToVersion:    "",
 			Status:       autoUpdateStatusFailed,
@@ -1318,7 +1908,7 @@ func (a *App) discoverAndStartCodexAutoUpdate(ctx context.Context, repoDir strin
 	if _, err := a.selectAutoUpdateInventory(repoDir); err != nil {
 		u := CodingAgentAutoUpdate{
 			ID:           NewID(),
-			Program:      autoUpdateProgramCodex,
+			Program:      spec.program,
 			Status:       autoUpdateStatusFailed,
 			ErrorMessage: err.Error(),
 			StartedAt:    now,
@@ -1335,11 +1925,11 @@ func (a *App) discoverAndStartCodexAutoUpdate(ctx context.Context, repoDir strin
 	if !ok {
 		return nil, errors.New("mmx_project_settings.yml is missing from the systems repository")
 	}
-	curPin, err := readCodexPinFromMMXProjectSettings(rawSettings)
+	curPin, err := readCodingAgentPinFromMMXProjectSettings(rawSettings, spec.program)
 	if err != nil {
 		u := CodingAgentAutoUpdate{
 			ID:           NewID(),
-			Program:      autoUpdateProgramCodex,
+			Program:      spec.program,
 			Status:       autoUpdateStatusFailed,
 			ErrorMessage: err.Error(),
 			StartedAt:    now,
@@ -1348,33 +1938,46 @@ func (a *App) discoverAndStartCodexAutoUpdate(ctx context.Context, repoDir strin
 		_ = a.insertAutoUpdateRow(ctx, u)
 		return &u, err
 	}
-	parsedURL, err := parseGitHubReleaseDownloadURL(curPin.DownloadURL, curPin.Version)
-	if err != nil {
-		u := CodingAgentAutoUpdate{
-			ID:              NewID(),
-			Program:         autoUpdateProgramCodex,
-			FromVersion:     curPin.Version,
-			FromDownloadURL: curPin.DownloadURL,
-			FromSHA256:      curPin.SHA256,
-			ToVersion:       curPin.Version,
-			Status:          autoUpdateStatusFailed,
-			ErrorMessage:    err.Error(),
-			StartedAt:       now,
-			EndedAt:         &now,
+
+	// Read any waiting candidate from the previous check (up_to_date or a
+	// transient failed/interrupted check) before inserting the new checking row.
+	var prevWaiting *autoUpdateWaitingCandidate
+	if err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
+		prev, err := latestCodingAgentAutoUpdate(ctx, tx, spec.program)
+		if err != nil || prev == nil {
+			return err
 		}
-		_ = a.insertAutoUpdateRow(ctx, u)
-		return &u, err
+		if (prev.Status == autoUpdateStatusUpToDate || prev.Status == autoUpdateStatusFailed) && prev.FromVersion == curPin.Version && prev.CandidateVersion != "" && prev.CandidateDownloadURL != "" && prev.CandidateEligibleAt != nil {
+			prevWaiting = &autoUpdateWaitingCandidate{
+				Version:        prev.CandidateVersion,
+				DownloadURL:    prev.CandidateDownloadURL,
+				ExpectedDigest: prev.CandidateExpectedDigest,
+				EligibleAt:     *prev.CandidateEligibleAt,
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 
 	row := CodingAgentAutoUpdate{
 		ID:              NewID(),
-		Program:         autoUpdateProgramCodex,
+		Program:         spec.program,
 		FromVersion:     curPin.Version,
 		FromDownloadURL: curPin.DownloadURL,
 		FromSHA256:      curPin.SHA256,
 		ToVersion:       curPin.Version,
 		Status:          autoUpdateStatusChecking,
 		StartedAt:       now,
+	}
+	// Preserve any previously retained waiting candidate on the checking row so
+	// a transient network failure or restart mid-check cannot lose it.
+	if prevWaiting != nil {
+		t := prevWaiting.EligibleAt.UTC()
+		row.CandidateVersion = prevWaiting.Version
+		row.CandidateDownloadURL = prevWaiting.DownloadURL
+		row.CandidateExpectedDigest = prevWaiting.ExpectedDigest
+		row.CandidateEligibleAt = &t
 	}
 	if err := a.insertAutoUpdateRow(ctx, row); err != nil {
 		return nil, err
@@ -1391,7 +1994,7 @@ func (a *App) discoverAndStartCodexAutoUpdate(ctx context.Context, repoDir strin
 
 	rolledBack := map[string]bool{}
 	if err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT to_version FROM coding_agent_auto_updates WHERE program=? AND status=?`, autoUpdateProgramCodex, autoUpdateStatusRolledBack)
+		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT to_version FROM coding_agent_auto_updates WHERE program=? AND status=?`, spec.program, autoUpdateStatusRolledBack)
 		if err != nil {
 			return err
 		}
@@ -1409,20 +2012,26 @@ func (a *App) discoverAndStartCodexAutoUpdate(ctx context.Context, repoDir strin
 	}
 
 	minAge := time.Duration(cfg.MinReleaseAgeHours) * time.Hour
-	releases, err := a.fetchGitHubReleases(ctx, parsedURL.Owner, parsedURL.Repo, minAge, a.Now().UTC())
+	sel, err := spec.discover(a, ctx, curPin, prevWaiting, minAge, a.Now().UTC(), rolledBack)
 	if err != nil {
 		return failCheck(err.Error())
 	}
-
-	sel := selectAutoUpdateCandidate(
-		ctx, releases, curPin.DownloadURL, parsedURL,
-		minAge,
-		a.Now().UTC(), rolledBack, a.fetchChecksumAssetSHA256,
-	)
 	if sel.Candidate == nil {
 		end := a.Now().UTC()
 		row.Status = autoUpdateStatusUpToDate
 		row.EndedAt = &end
+		if sel.WaitingCandidate != nil {
+			t := sel.WaitingCandidate.EligibleAt.UTC()
+			row.CandidateVersion = sel.WaitingCandidate.Version
+			row.CandidateDownloadURL = sel.WaitingCandidate.DownloadURL
+			row.CandidateExpectedDigest = sel.WaitingCandidate.ExpectedDigest
+			row.CandidateEligibleAt = &t
+		} else {
+			row.CandidateVersion = ""
+			row.CandidateDownloadURL = ""
+			row.CandidateExpectedDigest = ""
+			row.CandidateEligibleAt = nil
+		}
 		var notes []string
 		if sel.NewestWaitingAge != "" {
 			notes = append(notes, fmt.Sprintf("%s is still inside the %s release cooldown", sel.NewestWaitingAge, countedNoun(cfg.MinReleaseAgeHours, "hour", "hours")))
@@ -1431,9 +2040,9 @@ func (a *App) discoverAndStartCodexAutoUpdate(ctx context.Context, repoDir strin
 			notes = append(notes, fmt.Sprintf("major release %s requires manual approval", sel.NewestMajorSkipped))
 		}
 		if len(notes) == 0 {
-			row.Detail = fmt.Sprintf("Codex %s is up to date", curPin.Version)
+			row.Detail = fmt.Sprintf("%s %s is up to date", spec.title, curPin.Version)
 		} else {
-			row.Detail = fmt.Sprintf("Codex %s stays pinned (%s)", curPin.Version, strings.Join(notes, "; "))
+			row.Detail = fmt.Sprintf("%s %s stays pinned (%s)", spec.title, curPin.Version, strings.Join(notes, "; "))
 		}
 		a.clearAutoUpdateRetryAfter()
 		_ = a.updateAutoUpdateRow(ctx, row)
@@ -1441,20 +2050,20 @@ func (a *App) discoverAndStartCodexAutoUpdate(ctx context.Context, repoDir strin
 	}
 
 	cand := sel.Candidate
-	// Independently download the tarball bytes and verify the SHA-256 digest
-	// before editing mmx_project_settings.yml or touching Git.
-	if err := a.verifyProposalArtifactSHA256(ctx, cand.DownloadURL, cand.SHA256); err != nil {
-		return failCheck(fmt.Sprintf("could not verify Codex %s release archive: %s", cand.Version, err))
+	// Independently download the release bytes and verify integrity / compute
+	// SHA-256 before editing mmx_project_settings.yml or touching Git.
+	if err := spec.verifyAndHash(a, ctx, cand); err != nil {
+		return failCheck(fmt.Sprintf("could not verify %s %s release artifact: %s", spec.title, cand.Version, err))
 	}
 
-	targetPin := codexPin{
+	targetPin := codingAgentPin{
 		Version:     cand.Version,
 		DownloadURL: cand.DownloadURL,
 		SHA256:      cand.SHA256,
 	}
-	editedSettings, err := rewriteCodexPinInMMXProjectSettings(rawSettings, targetPin)
+	editedSettings, err := rewriteCodingAgentPinInMMXProjectSettings(rawSettings, spec.program, targetPin)
 	if err != nil {
-		return failCheck(fmt.Sprintf("could not edit mmx_project_settings.yml for Codex %s: %s", cand.Version, err))
+		return failCheck(fmt.Sprintf("could not edit mmx_project_settings.yml for %s %s: %s", spec.title, cand.Version, err))
 	}
 
 	// Persist durable 'pushing' state BEFORE pushing to origin so a crash right
@@ -1462,14 +2071,18 @@ func (a *App) discoverAndStartCodexAutoUpdate(ctx context.Context, repoDir strin
 	row.ToVersion = cand.Version
 	row.ToDownloadURL = cand.DownloadURL
 	row.ToSHA256 = cand.SHA256
+	row.CandidateVersion = ""
+	row.CandidateDownloadURL = ""
+	row.CandidateExpectedDigest = ""
+	row.CandidateEligibleAt = nil
 	row.Status = autoUpdateStatusPushing
 	if err := a.updateAutoUpdateRow(ctx, row); err != nil {
 		return nil, err
 	}
 
-	commitTitle := fmt.Sprintf("Auto-update Codex from %s to %s", curPin.Version, cand.Version)
-	commitMsg := fmt.Sprintf("%s\n\nVerified release archive SHA-256 (%s) after %s release cooldown.", commitTitle, cand.SHA256, countedNoun(cfg.MinReleaseAgeHours, "hour", "hours"))
-	pushedCommit, err := a.commitCodexPinChange(ctx, repoDir, rawSettings, editedSettings, commitTitle, commitMsg)
+	commitTitle := fmt.Sprintf("Auto-update %s from %s to %s", spec.title, curPin.Version, cand.Version)
+	commitMsg := fmt.Sprintf("%s\n\nVerified release artifact SHA-256 (%s) after %s release cooldown.", commitTitle, cand.SHA256, countedNoun(cfg.MinReleaseAgeHours, "hour", "hours"))
+	pushedCommit, err := a.commitCodingAgentPinChange(ctx, repoDir, spec.program, rawSettings, editedSettings, commitTitle, commitMsg)
 	if err != nil {
 		if pushedCommit != "" {
 			// Push already landed on origin; keep the update active in
@@ -1479,12 +2092,12 @@ func (a *App) discoverAndStartCodexAutoUpdate(ctx context.Context, repoDir strin
 			row.Status = autoUpdateStatusDeploying
 			_ = a.updateAutoUpdateRow(ctx, row)
 			a.setAutoUpdateRetryAfter(autoUpdateBusyRetryDelay)
-			return &row, fmt.Errorf("pushed Codex %s pin (%s) but post-push sync failed; will resume deploy: %w", cand.Version, pushedCommit, err)
+			return &row, fmt.Errorf("pushed %s %s pin (%s) but post-push sync failed; will resume deploy: %w", spec.title, cand.Version, pushedCommit, err)
 		}
 		if errors.Is(err, systemsrepository.ErrFileChangedOnOrigin) {
-			return failCheck("mmx_project_settings.yml changed on origin before MMHotline pushed the Codex pin update")
+			return failCheck(fmt.Sprintf("mmx_project_settings.yml changed on origin before MMHotline pushed the %s pin update", spec.title))
 		}
-		return failCheck(fmt.Sprintf("could not push Codex %s update commit: %s", cand.Version, err))
+		return failCheck(fmt.Sprintf("could not push %s %s update commit: %s", spec.title, cand.Version, err))
 	}
 
 	row.AppliedCommitID = pushedCommit
@@ -1496,22 +2109,26 @@ func (a *App) discoverAndStartCodexAutoUpdate(ctx context.Context, repoDir strin
 }
 
 func (a *App) insertAutoUpdateRow(ctx context.Context, u CodingAgentAutoUpdate) error {
-	var endedAt int64
+	var endedAt, candidateEligibleAt int64
 	if u.EndedAt != nil {
 		endedAt = u.EndedAt.Unix()
 	}
+	if u.CandidateEligibleAt != nil {
+		candidateEligibleAt = u.CandidateEligibleAt.Unix()
+	}
 	return a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
-			`INSERT INTO coding_agent_auto_updates(`+codingAgentAutoUpdateColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			`INSERT INTO coding_agent_auto_updates(`+codingAgentAutoUpdateColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			u.ID, u.Program, u.FromVersion, u.FromDownloadURL, u.FromSHA256,
 			u.ToVersion, u.ToDownloadURL, u.ToSHA256, u.Status,
 			u.AppliedCommitID, u.RollbackCommit, u.SmokeCheckRunID,
-			u.Detail, u.ErrorMessage, u.StartedAt.Unix(), endedAt)
+			u.Detail, u.ErrorMessage, u.StartedAt.Unix(), endedAt,
+			u.CandidateVersion, u.CandidateDownloadURL, u.CandidateExpectedDigest, candidateEligibleAt)
 		return err
 	})
 }
 
-func (a *App) commitCodexPinChange(ctx context.Context, repoDir string, expectedOld, newBytes []byte, title, commitMsg string) (string, error) {
+func (a *App) commitCodingAgentPinChange(ctx context.Context, repoDir, program string, expectedOld, newBytes []byte, title, commitMsg string) (string, error) {
 	return systemsrepository.CommitSingleFileToMain(
 		ctx, repoDir, "mmx_project_settings.yml",
 		expectedOld, newBytes, commitMsg,
@@ -1533,8 +2150,8 @@ func (a *App) commitCodexPinChange(ctx context.Context, repoDir string, expected
 			if err != nil {
 				return err
 			}
-			if len(updates) != 1 || updates[0].Program != autoUpdateProgramCodex {
-				return errors.New("automatic coding agent update changed something other than vars.stack_software.codex")
+			if len(updates) != 1 || updates[0].Program != program {
+				return fmt.Errorf("automatic coding agent update changed something other than vars.stack_software.%s", program)
 			}
 			return a.validateProposalTreeWithMMX(vctx, dir, candidateCommit)
 		},
@@ -1547,28 +2164,28 @@ func (a *App) commitCodexPinChange(ctx context.Context, repoDir string, expected
 	)
 }
 
-func (a *App) readOriginCodexPin(ctx context.Context, repoDir string) (commitID string, raw []byte, pin codexPin, err error) {
+func (a *App) readOriginCodingAgentPin(ctx context.Context, repoDir, program string) (commitID string, raw []byte, pin codingAgentPin, err error) {
 	commitID, err = systemsrepository.CurrentTrustedCommit(ctx, repoDir, a.trustedCommit(nil))
 	if err != nil {
-		return "", nil, codexPin{}, err
+		return "", nil, codingAgentPin{}, err
 	}
 	raw, ok, err := systemsrepository.FileContentAtCommit(ctx, repoDir, commitID, "mmx_project_settings.yml", 4<<20)
 	if err != nil {
-		return "", nil, codexPin{}, err
+		return "", nil, codingAgentPin{}, err
 	}
 	if !ok {
-		return "", nil, codexPin{}, errors.New("mmx_project_settings.yml is missing at trusted origin commit")
+		return "", nil, codingAgentPin{}, errors.New("mmx_project_settings.yml is missing at trusted origin commit")
 	}
-	pin, err = readCodexPinFromMMXProjectSettings(raw)
+	pin, err = readCodingAgentPinFromMMXProjectSettings(raw, program)
 	if err != nil {
-		return "", nil, codexPin{}, err
+		return "", nil, codingAgentPin{}, err
 	}
 	return commitID, raw, pin, nil
 }
 
-func (a *App) advanceCodexAutoUpdate(ctx context.Context, repoDir string, cfg CodingAgentAutoUpdateSettings, u CodingAgentAutoUpdate, manual bool) (CodingAgentAutoUpdate, error) {
-	toPin := codexPin{Version: u.ToVersion, DownloadURL: u.ToDownloadURL, SHA256: u.ToSHA256}
-	fromPin := codexPin{Version: u.FromVersion, DownloadURL: u.FromDownloadURL, SHA256: u.FromSHA256}
+func (a *App) advanceCodingAgentAutoUpdate(ctx context.Context, spec autoUpdateProgramSpec, repoDir string, cfg CodingAgentAutoUpdateSettings, u CodingAgentAutoUpdate, manual bool) (CodingAgentAutoUpdate, error) {
+	toPin := codingAgentPin{Version: u.ToVersion, DownloadURL: u.ToDownloadURL, SHA256: u.ToSHA256}
+	fromPin := codingAgentPin{Version: u.FromVersion, DownloadURL: u.FromDownloadURL, SHA256: u.FromSHA256}
 
 	markTerminalFail := func(msg string, alertSeverity, alertTitle string) (CodingAgentAutoUpdate, error) {
 		end := a.Now().UTC()
@@ -1585,14 +2202,14 @@ func (a *App) advanceCodexAutoUpdate(ctx context.Context, repoDir string, cfg Co
 
 	// Phase 1: Reconcile 'pushing' (in case MMHotline crashed mid-push).
 	if u.Status == autoUpdateStatusPushing {
-		commitID, _, pin, err := a.readOriginCodexPin(ctx, repoDir)
+		commitID, _, pin, err := a.readOriginCodingAgentPin(ctx, repoDir, spec.program)
 		if err != nil {
 			a.setAutoUpdateRetryAfter(autoUpdateRefusedRetryDelay)
 			return u, err
 		}
 		switch pin {
 		case fromPin:
-			return markTerminalFail("MMHotline restarted before pushing the Codex pin update; nothing was changed.", "", "")
+			return markTerminalFail(fmt.Sprintf("MMHotline restarted before pushing the %s pin update; nothing was changed.", spec.title), "", "")
 		case toPin:
 			u.AppliedCommitID = commitID
 			u.Status = autoUpdateStatusDeploying
@@ -1600,7 +2217,7 @@ func (a *App) advanceCodexAutoUpdate(ctx context.Context, repoDir string, cfg Co
 				return u, err
 			}
 		default:
-			return markTerminalFail(fmt.Sprintf("another change updated Codex on origin to %s while MMHotline was pushing %s; automatic update stopped", pin.Version, u.ToVersion), "", "")
+			return markTerminalFail(fmt.Sprintf("another change updated %s on origin to %s while MMHotline was pushing %s; automatic update stopped", spec.title, pin.Version, u.ToVersion), "", "")
 		}
 	}
 
@@ -1608,15 +2225,15 @@ func (a *App) advanceCodexAutoUpdate(ctx context.Context, repoDir string, cfg Co
 	if u.Status == autoUpdateStatusDeploying {
 		inv, err := a.selectAutoUpdateInventory(repoDir)
 		if err != nil {
-			return markTerminalFail(err.Error(), "warn", fmt.Sprintf("Automatic Codex update to %s stopped", u.ToVersion))
+			return markTerminalFail(err.Error(), "warn", fmt.Sprintf("Automatic %s update to %s stopped", spec.title, u.ToVersion))
 		}
-		deployCommit, _, pin, err := a.readOriginCodexPin(ctx, repoDir)
+		deployCommit, _, pin, err := a.readOriginCodingAgentPin(ctx, repoDir, spec.program)
 		if err != nil {
 			a.setAutoUpdateRetryAfter(autoUpdateRefusedRetryDelay)
 			return u, err
 		}
 		if pin != toPin {
-			return markTerminalFail(fmt.Sprintf("another change updated Codex on origin to %s before MMHotline deployed %s; automatic update stopped without rolling back", pin.Version, u.ToVersion), "", "")
+			return markTerminalFail(fmt.Sprintf("another change updated %s on origin to %s before MMHotline deployed %s; automatic update stopped without rolling back", spec.title, pin.Version, u.ToVersion), "", "")
 		}
 		if !a.reserveCodingAgentInstall() {
 			a.setAutoUpdateRetryAfter(autoUpdateBusyRetryDelay)
@@ -1625,7 +2242,7 @@ func (a *App) advanceCodexAutoUpdate(ctx context.Context, repoDir string, cfg Co
 			}
 			return u, nil
 		}
-		decision := a.runCodingAgentUpdatePlaybook(ctx, repoDir, inv, deployCommit, toPin, cfg.LimitNodes)
+		decision := a.runCodingAgentUpdatePlaybook(ctx, repoDir, spec.program, inv, deployCommit, toPin, cfg.LimitNodes)
 		a.releaseCodingAgentInstall()
 
 		switch decision.Outcome {
@@ -1637,11 +2254,11 @@ func (a *App) advanceCodexAutoUpdate(ctx context.Context, repoDir string, cfg Co
 		case triageagent.Refused:
 			// Refused means MMX never ran (lock-out, waiting commits, or an
 			// unrelated concurrent push). Never roll back or blacklist a
-			// release that never ran! If someone else changed the Codex pin on
+			// release that never ran! If someone else changed the pin on
 			// origin in the meantime, stop cleanly now.
 			if decision.CopyMovedToCommitID != "" {
-				if _, _, curPin, err := a.readOriginCodexPin(ctx, repoDir); err == nil && curPin != toPin {
-					return markTerminalFail(fmt.Sprintf("another change updated Codex on origin to %s before MMHotline deployed %s; automatic update stopped without rolling back", curPin.Version, u.ToVersion), "", "")
+				if _, _, curPin, err := a.readOriginCodingAgentPin(ctx, repoDir, spec.program); err == nil && curPin != toPin {
+					return markTerminalFail(fmt.Sprintf("another change updated %s on origin to %s before MMHotline deployed %s; automatic update stopped without rolling back", spec.title, curPin.Version, u.ToVersion), "", "")
 				}
 			}
 			a.setAutoUpdateRetryAfter(autoUpdateRefusedRetryDelay)
@@ -1650,7 +2267,7 @@ func (a *App) advanceCodexAutoUpdate(ctx context.Context, repoDir string, cfg Co
 			}
 			return u, nil
 		default:
-			u.ErrorMessage = fmt.Sprintf("deploying Codex %s failed: %s", u.ToVersion, strings.TrimSpace(decision.Message))
+			u.ErrorMessage = fmt.Sprintf("deploying %s %s failed: %s", spec.title, u.ToVersion, strings.TrimSpace(decision.Message))
 			u.Status = autoUpdateStatusRollingBack
 			if err := a.updateAutoUpdateRow(ctx, u); err != nil {
 				return u, err
@@ -1660,13 +2277,13 @@ func (a *App) advanceCodexAutoUpdate(ctx context.Context, repoDir string, cfg Co
 
 	// Phase 3: Real sandboxed binary smoke check (bypassing /v1/models shortcut).
 	if u.Status == autoUpdateStatusVerifying {
-		_, _, pin, err := a.readOriginCodexPin(ctx, repoDir)
+		_, _, pin, err := a.readOriginCodingAgentPin(ctx, repoDir, spec.program)
 		if err != nil {
 			a.setAutoUpdateRetryAfter(autoUpdateRefusedRetryDelay)
 			return u, err
 		}
 		if pin != toPin {
-			return markTerminalFail(fmt.Sprintf("another change updated Codex on origin to %s before MMHotline finished verifying %s; automatic update stopped without rolling back", pin.Version, u.ToVersion), "", "")
+			return markTerminalFail(fmt.Sprintf("another change updated %s on origin to %s before MMHotline finished verifying %s; automatic update stopped without rolling back", spec.title, pin.Version, u.ToVersion), "", "")
 		}
 		runID, passed, interrupted, reason, err := a.runCodingAgentUpdateSmokeCheck(ctx)
 		if err != nil {
@@ -1688,13 +2305,13 @@ func (a *App) advanceCodexAutoUpdate(ctx context.Context, repoDir string, cfg Co
 			end := a.Now().UTC()
 			u.Status = autoUpdateStatusApplied
 			u.ErrorMessage = ""
-			u.Detail = fmt.Sprintf("Auto-updated Codex from %s to %s; smoke check passed", u.FromVersion, u.ToVersion)
+			u.Detail = fmt.Sprintf("Auto-updated %s from %s to %s; smoke check passed", spec.title, u.FromVersion, u.ToVersion)
 			u.EndedAt = &end
 			if err := a.updateAutoUpdateRow(ctx, u); err != nil {
 				return u, err
 			}
 			a.clearAutoUpdateRetryAfter()
-			a.supersedeOpenCodexProposals(ctx, repoDir, u.ToVersion, end)
+			a.supersedeOpenCodingAgentProposals(ctx, repoDir, spec.program, u.ToVersion, end)
 			return u, nil
 		case interrupted:
 			// Preempted by a live triage session, lock-out, or MMHotline stop:
@@ -1707,7 +2324,7 @@ func (a *App) advanceCodexAutoUpdate(ctx context.Context, repoDir string, cfg Co
 			}
 			return u, nil
 		default:
-			u.ErrorMessage = fmt.Sprintf("Codex %s failed its sandbox smoke check: %s", u.ToVersion, strings.TrimSpace(reason))
+			u.ErrorMessage = fmt.Sprintf("%s %s failed its sandbox smoke check: %s", spec.title, u.ToVersion, strings.TrimSpace(reason))
 			u.Status = autoUpdateStatusRollingBack
 			if err := a.updateAutoUpdateRow(ctx, u); err != nil {
 				return u, err
@@ -1721,10 +2338,10 @@ func (a *App) advanceCodexAutoUpdate(ctx context.Context, repoDir string, cfg Co
 		if err != nil {
 			return markTerminalFail(
 				fmt.Sprintf("%s. Automatic rollback could not start: %s", u.ErrorMessage, err),
-				"sos", fmt.Sprintf("Codex update to %s failed and rollback could not start", u.ToVersion),
+				"sos", fmt.Sprintf("%s update to %s failed and rollback could not start", spec.title, u.ToVersion),
 			)
 		}
-		originCommit, rawSettings, pin, err := a.readOriginCodexPin(ctx, repoDir)
+		originCommit, rawSettings, pin, err := a.readOriginCodingAgentPin(ctx, repoDir, spec.program)
 		if err != nil {
 			a.setAutoUpdateRetryAfter(autoUpdateRefusedRetryDelay)
 			return u, err
@@ -1732,16 +2349,16 @@ func (a *App) advanceCodexAutoUpdate(ctx context.Context, repoDir string, cfg Co
 		rollbackCommit := originCommit
 		switch pin {
 		case toPin:
-			revertedBytes, err := rewriteCodexPinInMMXProjectSettings(rawSettings, fromPin)
+			revertedBytes, err := rewriteCodingAgentPinInMMXProjectSettings(rawSettings, spec.program, fromPin)
 			if err != nil {
 				return markTerminalFail(
 					fmt.Sprintf("%s. Automatic rollback could not prepare revert commit: %s", u.ErrorMessage, err),
-					"sos", fmt.Sprintf("Codex update to %s failed and rollback failed", u.ToVersion),
+					"sos", fmt.Sprintf("%s update to %s failed and rollback failed", spec.title, u.ToVersion),
 				)
 			}
-			title := fmt.Sprintf("Revert Codex auto-update from %s back to %s", u.ToVersion, u.FromVersion)
+			title := fmt.Sprintf("Revert %s auto-update from %s back to %s", spec.title, u.ToVersion, u.FromVersion)
 			msg := fmt.Sprintf("%s\n\nAutomatic rollback after failure: %s", title, u.ErrorMessage)
-			pushed, err := a.commitCodexPinChange(ctx, repoDir, rawSettings, revertedBytes, title, msg)
+			pushed, err := a.commitCodingAgentPinChange(ctx, repoDir, spec.program, rawSettings, revertedBytes, title, msg)
 			if err != nil {
 				if pushed != "" {
 					// Revert commit already landed on origin; preserve
@@ -1750,7 +2367,7 @@ func (a *App) advanceCodexAutoUpdate(ctx context.Context, repoDir string, cfg Co
 					u.RollbackCommit = pushed
 					_ = a.updateAutoUpdateRow(ctx, u)
 					a.setAutoUpdateRetryAfter(autoUpdateBusyRetryDelay)
-					return u, fmt.Errorf("pushed Codex revert commit (%s) but post-push sync failed; will resume rollback deploy: %w", pushed, err)
+					return u, fmt.Errorf("pushed %s revert commit (%s) but post-push sync failed; will resume rollback deploy: %w", spec.title, pushed, err)
 				}
 				if errors.Is(err, systemsrepository.ErrFileChangedOnOrigin) {
 					a.setAutoUpdateRetryAfter(autoUpdateBusyRetryDelay)
@@ -1758,7 +2375,7 @@ func (a *App) advanceCodexAutoUpdate(ctx context.Context, repoDir string, cfg Co
 				}
 				return markTerminalFail(
 					fmt.Sprintf("%s. Automatic rollback could not push revert commit: %s", u.ErrorMessage, err),
-					"sos", fmt.Sprintf("Codex update to %s failed and rollback failed", u.ToVersion),
+					"sos", fmt.Sprintf("%s update to %s failed and rollback failed", spec.title, u.ToVersion),
 				)
 			}
 			u.RollbackCommit = pushed
@@ -1771,11 +2388,10 @@ func (a *App) advanceCodexAutoUpdate(ctx context.Context, repoDir string, cfg Co
 				u.RollbackCommit = originCommit
 			}
 		default:
-			// Someone else pushed a different Codex version on origin: NEVER
-			// overwrite their pin!
+			// Someone else pushed a different pin on origin: NEVER overwrite it!
 			return markTerminalFail(
-				fmt.Sprintf("%s. Automatic rollback stopped because origin's Codex pin was changed to %s by another commit.", u.ErrorMessage, pin.Version),
-				"warn", fmt.Sprintf("Automatic Codex rollback stopped (origin changed to %s)", pin.Version),
+				fmt.Sprintf("%s. Automatic rollback stopped because origin's %s pin was changed to %s by another commit.", u.ErrorMessage, spec.title, pin.Version),
+				"warn", fmt.Sprintf("Automatic %s rollback stopped (origin changed to %s)", spec.title, pin.Version),
 			)
 		}
 
@@ -1786,14 +2402,14 @@ func (a *App) advanceCodexAutoUpdate(ctx context.Context, repoDir string, cfg Co
 			}
 			return u, nil
 		}
-		decision := a.runCodingAgentUpdatePlaybook(ctx, repoDir, inv, rollbackCommit, fromPin, cfg.LimitNodes)
+		decision := a.runCodingAgentUpdatePlaybook(ctx, repoDir, spec.program, inv, rollbackCommit, fromPin, cfg.LimitNodes)
 		a.releaseCodingAgentInstall()
 
 		switch decision.Outcome {
 		case triageagent.RanAndSucceeded:
 			end := a.Now().UTC()
 			u.Status = autoUpdateStatusRolledBack
-			u.Detail = fmt.Sprintf("Rolled back Codex from %s to %s; %s will not be retried automatically", u.ToVersion, u.FromVersion, u.ToVersion)
+			u.Detail = fmt.Sprintf("Rolled back %s from %s to %s; %s will not be retried automatically", spec.title, u.ToVersion, u.FromVersion, u.ToVersion)
 			u.EndedAt = &end
 			if err := a.updateAutoUpdateRow(ctx, u); err != nil {
 				return u, err
@@ -1801,8 +2417,8 @@ func (a *App) advanceCodexAutoUpdate(ctx context.Context, repoDir string, cfg Co
 			a.clearAutoUpdateRetryAfter()
 			a.notifyAutoUpdateAlert(
 				ctx, "warn",
-				fmt.Sprintf("Rolled back automatic Codex update from %s to %s", u.ToVersion, u.FromVersion),
-				fmt.Sprintf("MMHotline tried to auto-update Codex from %s to %s, but verification failed:\n\n%s\n\nMMHotline reverted mmx_project_settings.yml and restored Codex %s. Codex %s will not be retried automatically.", u.FromVersion, u.ToVersion, u.ErrorMessage, u.FromVersion, u.ToVersion),
+				fmt.Sprintf("Rolled back automatic %s update from %s to %s", spec.title, u.ToVersion, u.FromVersion),
+				fmt.Sprintf("MMHotline tried to auto-update %s from %s to %s, but verification failed:\n\n%s\n\nMMHotline reverted mmx_project_settings.yml and restored %s %s. %s %s will not be retried automatically.", spec.title, u.FromVersion, u.ToVersion, u.ErrorMessage, spec.title, u.FromVersion, spec.title, u.ToVersion),
 			)
 			return u, nil
 		case triageagent.Refused:
@@ -1813,8 +2429,8 @@ func (a *App) advanceCodexAutoUpdate(ctx context.Context, repoDir string, cfg Co
 			return u, nil
 		default:
 			return markTerminalFail(
-				fmt.Sprintf("%s. Automatic rollback to Codex %s also failed: %s", u.ErrorMessage, u.FromVersion, strings.TrimSpace(decision.Message)),
-				"sos", fmt.Sprintf("Codex auto-update to %s failed and rollback to %s failed", u.ToVersion, u.FromVersion),
+				fmt.Sprintf("%s. Automatic rollback to %s %s also failed: %s", u.ErrorMessage, spec.title, u.FromVersion, strings.TrimSpace(decision.Message)),
+				"sos", fmt.Sprintf("%s auto-update to %s failed and rollback to %s failed", spec.title, u.ToVersion, u.FromVersion),
 			)
 		}
 	}
@@ -1824,10 +2440,10 @@ func (a *App) advanceCodexAutoUpdate(ctx context.Context, repoDir string, cfg Co
 
 // runCodingAgentUpdatePlaybook runs playbooks/update_coding_agent.yml at
 // targetCommit. If an unrelated commit landed on origin right between push and
-// MMX start (CopyMovedToCommitID) and origin's Codex pin still matches
-// expectedPin, it retries once at the newer trusted commit instead of falsely
-// failing or rolling back.
-func (a *App) runCodingAgentUpdatePlaybook(ctx context.Context, repoDir, inv, targetCommit string, expectedPin codexPin, limitNodes string) TriageAgentPlaybookRunDecision {
+// MMX start (CopyMovedToCommitID) and origin's pin still matches expectedPin,
+// it retries once at the newer trusted commit instead of falsely failing or
+// rolling back.
+func (a *App) runCodingAgentUpdatePlaybook(ctx context.Context, repoDir, program, inv, targetCommit string, expectedPin codingAgentPin, limitNodes string) TriageAgentPlaybookRunDecision {
 	req := TriageAgentPlaybookRunRequest{
 		Playbook:  autoUpdatePlaybookPath,
 		Inventory: inv,
@@ -1835,7 +2451,7 @@ func (a *App) runCodingAgentUpdatePlaybook(ctx context.Context, repoDir, inv, ta
 	opts := PlaybookRunOptions{LimitNodes: limitNodes}
 	decision := a.RunPlaybookWithOptions(ctx, req, targetCommit, opts)
 	if decision.Outcome == triageagent.Refused && decision.CopyMovedToCommitID != "" {
-		newerCommit, _, pin, err := a.readOriginCodexPin(ctx, repoDir)
+		newerCommit, _, pin, err := a.readOriginCodingAgentPin(ctx, repoDir, program)
 		if err == nil && pin == expectedPin && newerCommit != targetCommit {
 			return a.RunPlaybookWithOptions(ctx, req, newerCommit, opts)
 		}

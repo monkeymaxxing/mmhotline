@@ -275,6 +275,8 @@ var databaseFormatUpgrades = []func(*sql.Tx) error{
 	upgradeForAgentProposals,
 	// Format 11: automatic coding-agent harness updates (adds 'auto_update_smoke_check' purpose and coding_agent_auto_updates table).
 	upgradeForCodingAgentAutoUpdate,
+	// Format 12: retained waiting candidates on coding_agent_auto_updates so single-latest release feeds never starve behind cooldowns.
+	upgradeForAutoUpdateWaitingCandidates,
 }
 
 // currentDatabaseFormat is the format Setup creates and Open upgrades to.

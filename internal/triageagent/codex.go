@@ -2,7 +2,9 @@ package triageagent
 
 import (
 	"encoding/json"
+	"io"
 	"path/filepath"
+	"strings"
 )
 
 type codex struct{}
@@ -49,7 +51,13 @@ func (codex) env(request Request, home string) []string {
 	return []string{"CODEX_API_KEY=" + request.Credential}
 }
 
-func (codex) sessionDirectory() string { return ".codex/sessions" }
+func (codex) prepareInput(request Request, _ string) ([]string, io.Reader, error) {
+	return nil, strings.NewReader(request.Prompt), nil
+}
+
+func (codex) prepareHome(string) error { return nil }
+
+func (codex) sessionDirectories() []string { return []string{".codex/sessions"} }
 
 // serviceHosts: with an API key Codex calls OpenAI's API. With a ChatGPT
 // sign-in or a Codex access token it calls ChatGPT's Codex service, and

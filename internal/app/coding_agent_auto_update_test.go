@@ -3,7 +3,12 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
+	"crypto/sha256"
+	"crypto/sha512"
 	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -219,14 +224,14 @@ func TestSelectAutoUpdateCandidateSemverCooldownChecksumsAndBlacklist(t *testing
 func TestRewriteCodexPinPreservesCommentsAndFormatting(t *testing.T) {
 	t.Parallel()
 	newHash := strings.Repeat("c", 64)
-	target := codexPin{
+	target := codingAgentPin{
 		Version:     "0.177.1",
 		DownloadURL: "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-x86_64-unknown-linux-musl.tar.gz",
 		SHA256:      newHash,
 	}
-	edited, err := rewriteCodexPinInMMXProjectSettings([]byte(sampleAutoUpdateMMXSettings), target)
+	edited, err := rewriteCodingAgentPinInMMXProjectSettings([]byte(sampleAutoUpdateMMXSettings), autoUpdateProgramCodex, target)
 	if err != nil {
-		t.Fatalf("rewriteCodexPinInMMXProjectSettings: %v", err)
+		t.Fatalf("rewriteCodingAgentPinInMMXProjectSettings: %v", err)
 	}
 	text := string(edited)
 	for _, keep := range []string{
@@ -484,7 +489,7 @@ func TestCodingAgentAutoUpdateSmokeTestFailureRollsBackAndBlacklists(t *testing.
 	if err != nil || !ok {
 		t.Fatalf("read reverted mmx_project_settings.yml: ok=%v err=%v", ok, err)
 	}
-	pin, err := readCodexPinFromMMXProjectSettings(originBytes)
+	pin, err := readCodingAgentPinFromMMXProjectSettings(originBytes, autoUpdateProgramCodex)
 	if err != nil || pin.Version != "0.171.0" {
 		t.Fatalf("expected reverted pin 0.171.0, got %+v err=%v", pin, err)
 	}
@@ -542,16 +547,16 @@ func TestCodingAgentAutoUpdatePreemptionAndRestartReconciliation(t *testing.T) {
 	// a restart or preemption right after deploy!).
 	newHash := strings.Repeat("d", 64)
 	newURL := "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-package-x86_64-unknown-linux-musl.tar.gz"
-	edited, err := rewriteCodexPinInMMXProjectSettings([]byte(sampleAutoUpdateMMXSettings), codexPin{
+	edited, err := rewriteCodingAgentPinInMMXProjectSettings([]byte(sampleAutoUpdateMMXSettings), autoUpdateProgramCodex, codingAgentPin{
 		Version: "0.177.1", DownloadURL: newURL, SHA256: newHash,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.proposalMMXValidate = func(context.Context, string) error { return nil }
-	pushed, err := a.commitCodexPinChange(t.Context(), repoDir, []byte(sampleAutoUpdateMMXSettings), edited, "Pin 0.177.1", "Pin 0.177.1")
+	pushed, err := a.commitCodingAgentPinChange(t.Context(), repoDir, autoUpdateProgramCodex, []byte(sampleAutoUpdateMMXSettings), edited, "Pin 0.177.1", "Pin 0.177.1")
 	if err != nil {
-		t.Fatalf("commitCodexPinChange: %v", err)
+		t.Fatalf("commitCodingAgentPinChange: %v", err)
 	}
 	row := CodingAgentAutoUpdate{
 		ID:              NewID(),
@@ -647,14 +652,14 @@ func TestCodingAgentAutoUpdateDoesNotOverwritePersonPinDuringRollback(t *testing
 	// Someone already pushed Codex 0.175.0 onto origin while a rollback from 0.177.1 -> 0.171.0 was pending.
 	personHash := strings.Repeat("e", 64)
 	personURL := "https://github.com/openai/codex/releases/download/rust-v0.175.0/codex-package-x86_64-unknown-linux-musl.tar.gz"
-	edited, err := rewriteCodexPinInMMXProjectSettings([]byte(sampleAutoUpdateMMXSettings), codexPin{
+	edited, err := rewriteCodingAgentPinInMMXProjectSettings([]byte(sampleAutoUpdateMMXSettings), autoUpdateProgramCodex, codingAgentPin{
 		Version: "0.175.0", DownloadURL: personURL, SHA256: personHash,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.proposalMMXValidate = func(context.Context, string) error { return nil }
-	personCommit, err := a.commitCodexPinChange(t.Context(), repoDir, []byte(sampleAutoUpdateMMXSettings), edited, "Person pinned 0.175.0", "Person pinned 0.175.0")
+	personCommit, err := a.commitCodingAgentPinChange(t.Context(), repoDir, autoUpdateProgramCodex, []byte(sampleAutoUpdateMMXSettings), edited, "Person pinned 0.175.0", "Person pinned 0.175.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -734,7 +739,7 @@ func TestCodingAgentAutoUpdateMissingPlaybookAndDeployFailureRollback(t *testing
 	if err != nil || !ok {
 		t.Fatalf("read reverted settings: ok=%v err=%v", ok, err)
 	}
-	if pin, err := readCodexPinFromMMXProjectSettings(originBytes); err != nil || pin.Version != "0.171.0" {
+	if pin, err := readCodingAgentPinFromMMXProjectSettings(originBytes, autoUpdateProgramCodex); err != nil || pin.Version != "0.171.0" {
 		t.Fatalf("expected rolled back pin 0.171.0, got %+v err=%v", pin, err)
 	}
 
@@ -797,5 +802,302 @@ func TestUpgradeFormat10To11PreservesAllForeignKeysAndRows(t *testing.T) {
 	}
 	if _, err := store.db.Exec(`INSERT INTO coding_agent_auto_updates(id,program,from_version,to_version,status,started_at) VALUES('u-1','codex','0.171.0','0.177.1','applied',200)`); err != nil {
 		t.Fatalf("insert coding_agent_auto_updates failed: %v", err)
+	}
+}
+
+func TestGeminiAutoUpdateCooldownRetentionVerifyAndDashboard(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	a, admin, runs := newAutoUpdateTestApp(t, now)
+	repoDir, _ := setupAutoUpdateTestRepo(t, a, true)
+
+	// Switch repo settings and triage_agent_setup to gemini.
+	const geminiPinSettings = `project_name: example
+vars:
+  stack_software:
+    gemini:
+      version: "1.5.30"
+      download_url: https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.30-100/linux-x64/cli_linux_x64.tar.gz
+      sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+`
+	if err := os.WriteFile(filepath.Join(repoDir, "mmx_project_settings.yml"), []byte(geminiPinSettings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	testGit(t, repoDir, "add", "mmx_project_settings.yml")
+	testGit(t, repoDir, "commit", "--quiet", "-m", "Add gemini pin")
+	testGit(t, repoDir, "push", "--quiet", "origin", "main")
+	if _, err := a.checkCommitsThrough(t.Context(), testGit(t, repoDir, "rev-parse", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Store.db.Exec(`UPDATE triage_agent_setup SET coding_agent='gemini', model='gemini-3.1-pro' WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Store.db.Exec(`INSERT OR REPLACE INTO settings_file_parts(part,applied_fingerprint,applied_at,applied_values,failure_reason,failed_at,notes) VALUES(?, 'fp', ?, '{"every_days":7,"min_release_age_hours":72}', '', 0, '')`, autoUpdateCodingAgentPartName, now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+
+	tarball31 := []byte("fake-agy-1.5.31-tarball")
+	h512_31 := sha512.Sum512(tarball31)
+	h256_31 := sha256.Sum256(tarball31)
+	url31 := "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.31-200/linux-x64/cli_linux_x64.tar.gz"
+	pub31 := now.Add(-10 * time.Hour) // still inside 72h cooldown (eligible at now+62h)
+
+	tarball32 := []byte("fake-agy-1.5.32-tarball")
+	h512_32 := sha512.Sum512(tarball32)
+	url32 := "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32-300/linux-x64/cli_linux_x64.tar.gz"
+
+	var manifestMu sync.Mutex
+	curManifest := antigravityManifest{Version: "1.5.31", URL: url31, SHA512: hex.EncodeToString(h512_31[:])}
+	failManifest := false
+	pubByURL := map[string]time.Time{url31: pub31}
+	bodyByURL := map[string][]byte{url31: tarball31, url32: tarball32}
+
+	transport := staticTransport{fn: func(req *http.Request) (*http.Response, error) {
+		manifestMu.Lock()
+		defer manifestMu.Unlock()
+		if req.URL.String() == antigravityLinuxManifestURL {
+			if failManifest {
+				return &http.Response{StatusCode: http.StatusBadGateway, Body: io.NopCloser(strings.NewReader("upstream 502"))}, nil
+			}
+			raw, _ := json.Marshal(curManifest)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(bytes.NewReader(raw)),
+			}, nil
+		}
+		if req.Method == http.MethodHead {
+			pub, ok := pubByURL[req.URL.String()]
+			if !ok {
+				return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Last-Modified": []string{pub.UTC().Format(http.TimeFormat)}},
+				Body:       io.NopCloser(strings.NewReader("")),
+			}, nil
+		}
+		if body, ok := bodyByURL[req.URL.String()]; ok {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{},
+				Body:       io.NopCloser(bytes.NewReader(body)),
+			}, nil
+		}
+		return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}, nil
+	}}
+	a.autoUpdateHTTPClient = func() *http.Client { return &http.Client{Transport: transport} }
+	a.proposalHTTPClient = func(string) *http.Client { return &http.Client{Transport: transport} }
+	a.proposalMMXValidate = func(context.Context, string) error { return nil }
+	a.triageAgent.mmxSearchPath = makeFakeAutoUpdateMMX(t, "exit 0")
+
+	// Step 1: 1.5.31 is inside cooldown -> up_to_date row retains candidate 1.5.31
+	// and nextCodingAgentAutoUpdateDeadline wakes at pub31 + 72h (not 7 days).
+	upd1, err := a.RunCodingAgentAutoUpdateNow(t.Context(), admin)
+	if err != nil {
+		t.Fatalf("first check failed: %v", err)
+	}
+	if upd1.Status != autoUpdateStatusUpToDate || upd1.CandidateVersion != "1.5.31" || upd1.CandidateEligibleAt == nil {
+		t.Fatalf("expected waiting candidate 1.5.31, got %+v", upd1)
+	}
+	wantEligible := pub31.Add(72 * time.Hour)
+	if !upd1.CandidateEligibleAt.Equal(wantEligible) {
+		t.Fatalf("CandidateEligibleAt = %v, want %v", upd1.CandidateEligibleAt, wantEligible)
+	}
+	if err := a.Store.WithTransaction(t.Context(), func(tx *sql.Tx) error {
+		dl, err := a.nextCodingAgentAutoUpdateDeadline(t.Context(), tx, now)
+		if err != nil {
+			return err
+		}
+		if !dl.Equal(wantEligible) {
+			t.Fatalf("next deadline = %v, want cooldown end %v", dl, wantEligible)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Step 1b: A transient manifest fetch failure while 1.5.31 is waiting must
+	// preserve the retained waiting candidate on the failed row so the retry
+	// after cooldown still promotes 1.5.31 rather than forgetting it.
+	manifestMu.Lock()
+	failManifest = true
+	manifestMu.Unlock()
+	a.Now = func() time.Time { return now.Add(time.Hour) }
+	if failedCheck, err := a.RunCodingAgentAutoUpdateNow(t.Context(), admin); err == nil || failedCheck.Status != autoUpdateStatusFailed || failedCheck.CandidateVersion != "1.5.31" {
+		t.Fatalf("expected failed check to retain candidate 1.5.31, got upd=%+v err=%v", failedCheck, err)
+	}
+	manifestMu.Lock()
+	failManifest = false
+	manifestMu.Unlock()
+
+	// Step 2: Advance clock past 1.5.31's cooldown, while upstream has ALREADY
+	// shipped a brand-new 1.5.32 that is still inside cooldown! The retained
+	// 1.5.31 candidate must be promoted (preventing single-latest starvation),
+	// verified by SHA-512, pinned by SHA-256, deployed, and smoke-checked.
+	later := wantEligible.Add(time.Minute)
+	a.Now = func() time.Time { return later }
+	manifestMu.Lock()
+	curManifest = antigravityManifest{Version: "1.5.32", URL: url32, SHA512: hex.EncodeToString(h512_32[:])}
+	pubByURL[url32] = later.Add(-2 * time.Hour)
+	manifestMu.Unlock()
+
+	var sandboxGotSmokeCheck bool
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		run := <-runs
+		if run.request.CodingAgent != "gemini" || !run.request.NewEmptyHome {
+			t.Errorf("unexpected smoke-check sandbox request: %+v", run.request)
+		}
+		sandboxGotSmokeCheck = true
+		sendTriageEvent(t, run, triageagent.Event{Event: "finished", Answer: triageAgentTestSentence})
+	})
+
+	upd2, err := a.RunCodingAgentAutoUpdateNow(t.Context(), admin)
+	wg.Wait()
+	if err != nil {
+		t.Fatalf("second check failed: %v", err)
+	}
+	if !sandboxGotSmokeCheck {
+		t.Fatal("expected sandbox smoke check to run for Gemini")
+	}
+	if upd2.Status != autoUpdateStatusApplied || upd2.ToVersion != "1.5.31" || upd2.ToSHA256 != hex.EncodeToString(h256_31[:]) {
+		t.Fatalf("expected applied 1.5.31 with computed sha256, got %+v", upd2)
+	}
+
+	// Dashboard view must show Gemini's applied auto-update (not Codex's).
+	state, err := a.TriageAgentState(t.Context(), admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.LatestAutoUpdate == nil || state.LatestAutoUpdate.Program != autoUpdateProgramGemini || state.LatestAutoUpdate.Status != autoUpdateStatusApplied {
+		t.Fatalf("expected Gemini LatestAutoUpdate in TriageAgentState, got %+v", state.LatestAutoUpdate)
+	}
+
+	// Open software finding mentioning Gemini/agy 1.5.31 must be superseded.
+	if !isCodingAgentFindingSupersededByAutoUpdate("Gemini (agy) 1.5.31 fixes a security issue", &upd2) {
+		t.Fatal("expected Gemini 1.5.31 finding to be superseded by applied 1.5.31 update")
+	}
+	if isCodingAgentFindingSupersededByAutoUpdate("Gemini (agy) 1.5.32 fixes a security issue", &upd2) {
+		t.Fatal("did not expect Gemini 1.5.32 finding to be superseded by 1.5.31")
+	}
+}
+
+func TestGrokAutoUpdateGoogHashVerificationAndApply(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	a, admin, runs := newAutoUpdateTestApp(t, now)
+	repoDir, _ := setupAutoUpdateTestRepo(t, a, true)
+
+	const grokPinSettings = `project_name: example
+vars:
+  stack_software:
+    grok:
+      version: "1.0.112"
+      download_url: https://x.ai/cli/grok-1.0.112-linux-x86_64.zst
+      sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+`
+	if err := os.WriteFile(filepath.Join(repoDir, "mmx_project_settings.yml"), []byte(grokPinSettings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	testGit(t, repoDir, "add", "mmx_project_settings.yml")
+	testGit(t, repoDir, "commit", "--quiet", "-m", "Add grok pin")
+	testGit(t, repoDir, "push", "--quiet", "origin", "main")
+	if _, err := a.checkCommitsThrough(t.Context(), testGit(t, repoDir, "rev-parse", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Store.db.Exec(`UPDATE triage_agent_setup SET coding_agent='grok', model='grok-4.7' WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Store.db.Exec(`INSERT OR REPLACE INTO settings_file_parts(part,applied_fingerprint,applied_at,applied_values,failure_reason,failed_at,notes) VALUES(?, 'fp', ?, '{"every_days":7,"min_release_age_hours":72}', '', 0, '')`, autoUpdateCodingAgentPartName, now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+
+	zstBody := []byte("fake-grok-1.0.113-zst-payload")
+	goodMD5 := md5.Sum(zstBody)
+	goodSHA256 := sha256.Sum256(zstBody)
+	badMD5 := md5.Sum([]byte("corrupted"))
+	url113 := "https://x.ai/cli/grok-1.0.113-linux-x86_64.zst"
+	pub113 := now.Add(-96 * time.Hour)
+
+	var headerMu sync.Mutex
+	headerMode := "missing"
+	transport := staticTransport{fn: func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() == grokStableChannelURL {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{},
+				Body:       io.NopCloser(strings.NewReader("1.0.113\n")),
+			}, nil
+		}
+		if req.URL.String() == url113 && req.Method == http.MethodHead {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Last-Modified": []string{pub113.UTC().Format(http.TimeFormat)}},
+				Body:       io.NopCloser(strings.NewReader("")),
+			}, nil
+		}
+		if req.URL.String() == url113 {
+			headerMu.Lock()
+			mode := headerMode
+			headerMu.Unlock()
+			hdr := http.Header{}
+			switch mode {
+			case "missing":
+				hdr.Set("X-Goog-Hash", "crc32c=AAAA")
+			case "corrupt":
+				hdr.Set("X-Goog-Hash", "crc32c=AAAA, md5="+base64.StdEncoding.EncodeToString(badMD5[:]))
+			default:
+				hdr.Set("X-Goog-Hash", "crc32c=AAAA, md5="+base64.StdEncoding.EncodeToString(goodMD5[:]))
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     hdr,
+				Body:       io.NopCloser(bytes.NewReader(zstBody)),
+			}, nil
+		}
+		return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}, nil
+	}}
+	a.autoUpdateHTTPClient = func() *http.Client { return &http.Client{Transport: transport} }
+	a.proposalHTTPClient = func(string) *http.Client { return &http.Client{Transport: transport} }
+	a.proposalMMXValidate = func(context.Context, string) error { return nil }
+	a.triageAgent.mmxSearchPath = makeFakeAutoUpdateMMX(t, "exit 0")
+
+	// Missing MD5 in x-goog-hash must be refused before touching Git.
+	if upd, err := a.RunCodingAgentAutoUpdateNow(t.Context(), admin); err == nil || upd.Status != autoUpdateStatusFailed || !strings.Contains(upd.ErrorMessage, "missing required x-goog-hash md5") {
+		t.Fatalf("expected missing md5 failure, got upd=%+v err=%v", upd, err)
+	}
+
+	// Corrupted transfer (x-goog-hash MD5 mismatch) must fail cleanly before touching Git.
+	headerMu.Lock()
+	headerMode = "corrupt"
+	headerMu.Unlock()
+	if upd, err := a.RunCodingAgentAutoUpdateNow(t.Context(), admin); err == nil || upd.Status != autoUpdateStatusFailed || !strings.Contains(upd.ErrorMessage, "MD5 mismatch") {
+		t.Fatalf("expected MD5 mismatch failure, got upd=%+v err=%v", upd, err)
+	}
+
+	// Clean transfer succeeds, pins computed SHA-256, deploys, and runs sandbox smoke check.
+	headerMu.Lock()
+	headerMode = "good"
+	headerMu.Unlock()
+
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		run := <-runs
+		if run.request.CodingAgent != "grok" || !run.request.NewEmptyHome {
+			t.Errorf("unexpected smoke-check sandbox request: %+v", run.request)
+		}
+		sendTriageEvent(t, run, triageagent.Event{Event: "finished", Answer: triageAgentTestSentence})
+	})
+	upd, err := a.RunCodingAgentAutoUpdateNow(t.Context(), admin)
+	wg.Wait()
+	if err != nil {
+		t.Fatalf("grok auto-update failed: %v", err)
+	}
+	if upd.Status != autoUpdateStatusApplied || upd.ToVersion != "1.0.113" || upd.ToSHA256 != hex.EncodeToString(goodSHA256[:]) {
+		t.Fatalf("unexpected grok auto-update: %+v", upd)
+	}
+	if !isCodingAgentFindingSupersededByAutoUpdate("Grok 1.0.113 is available", &upd) {
+		t.Fatal("expected Grok 1.0.113 finding to be superseded")
 	}
 }

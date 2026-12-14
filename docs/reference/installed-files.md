@@ -140,7 +140,7 @@ Install does not put these in place; the how-to pages do.
 | --- | --- | --- | --- |
 | `litestream` | On the search path of `sudo mmhotline install`, such as `/usr/local/bin/litestream`. Install writes the path it finds into `mmhotline-backup.service`. | The backup | [Back up and restore the database](../how-to/back-up-and-restore-the-database.md#set-up) |
 | `mmx` and `mmx-runner-linux-amd64` or `mmx-runner-linux-arm64` | `/usr/local/bin`, then `/usr/bin` | MMHotline, to read and run the triage agent's playbooks | [Set up the triage agent](../how-to/set-up-the-triage-agent.md#prepare-the-servers-and-the-systems-repository), step 7 |
-| `claude`, or `codex` with `codex-code-mode-host` and `rg` | `/usr/local/bin` | The agent runs | [Set up the triage agent](../how-to/set-up-the-triage-agent.md#set-up-the-agent), step 1 |
+| `claude`, `codex` (with `codex-code-mode-host` and `rg`), `agy` (Antigravity CLI for Gemini), or `grok` | `/usr/local/bin` | The agent runs | [Set up the triage agent](../how-to/set-up-the-triage-agent.md#set-up-the-agent), step 1 |
 
 ## Settings
 
@@ -398,10 +398,13 @@ them each time:
 | `.mmhotline/bash_env` | `0600` | Puts that `ssh` first again in a bash login shell |
 | `systems_repository/` | | The agent's own copy of the systems repository, made new at the commit MMHotline hands the run; the agent's new commits go back to MMHotline from here |
 | `.codex/` | | Codex's own files, with Codex as the coding agent |
+| `.gemini/antigravity-cli/conversations/` | | Gemini's (`agy`) saved conversations, with Gemini as the coding agent |
+| `.grok/` | | Grok's minimal `config.toml` (rewritten fresh before each run) and `sessions/`, with Grok as the coding agent |
 
 Each run first clears the home of everything except `.ssh/`, `.gitconfig`,
-and the coding agents' session files, `.claude/projects/` and
-`.codex/sessions/`, so a run that a log misled cannot steer the next
+and the coding agents' session files, `.claude/projects/`,
+`.codex/sessions/`, `.gemini/antigravity-cli/conversations/`, and
+`.grok/sessions/`, so a run that a log misled cannot steer the next
 ([what a run leaves for the next](../changing-mmhotline/design/triage-agent.md#what-a-run-leaves-for-the-next)).
 A commit review starts in a new empty home in its private `/tmp`.
 

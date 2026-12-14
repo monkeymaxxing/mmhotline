@@ -644,8 +644,14 @@ func (a *App) TriageAgentState(ctx context.Context, p Principal) (TriageAgentVie
 		if view.AutoUpdateCodingAgent, err = appliedAutoUpdateCodingAgent(ctx, tx); err != nil {
 			return err
 		}
-		if view.LatestAutoUpdate, err = latestCodingAgentAutoUpdate(ctx, tx, autoUpdateProgramCodex); err != nil {
-			return err
+		if view.Setup != nil && isAutoUpdatableCodingAgent(view.Setup.CodingAgent) {
+			if view.LatestAutoUpdate, err = latestCodingAgentAutoUpdate(ctx, tx, view.Setup.CodingAgent); err != nil {
+				return err
+			}
+		} else if view.Setup == nil {
+			if view.LatestAutoUpdate, err = latestAnyCodingAgentAutoUpdate(ctx, tx); err != nil {
+				return err
+			}
 		}
 		// A listed host lets the triage agent through, never a review.
 		rows, err := tx.QueryContext(ctx, `SELECT c.id,c.run_id,c.started_at,c.host,c.port,c.address,c.decision,c.refusal_reason,c.bytes_sent,c.bytes_received,c.ended_at,coalesce(r.purpose,'') FROM triage_agent_proxy_connections c LEFT JOIN triage_agent_runs r ON r.id=c.run_id ORDER BY c.id DESC LIMIT 50`)

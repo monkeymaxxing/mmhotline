@@ -507,6 +507,10 @@ func sameUpstreamReleaseRepo(oldRaw, newRaw string) error {
 			return fmt.Errorf("download_url changed release path from /%s/%s/%s/%s to /%s/%s/%s/%s",
 				oldSegs[0], oldSegs[1], oldSegs[2], oldSegs[3], newSegs[0], newSegs[1], newSegs[2], newSegs[3])
 		}
+	case "storage.googleapis.com":
+		if len(oldSegs) < 3 || len(newSegs) < 3 || oldSegs[0] != newSegs[0] || oldSegs[1] != newSegs[1] {
+			return fmt.Errorf("download_url changed GCS bucket or prefix on %s", oldHost)
+		}
 	default:
 		if len(oldSegs) < 2 || len(newSegs) < 2 || oldSegs[0] != newSegs[0] {
 			return fmt.Errorf("download_url changed top-level path prefix on %s", oldHost)
@@ -1425,7 +1429,7 @@ type actionableProposalItem struct {
 
 func (a *App) unproposedActionableItems(ctx context.Context, ext systemSummaryExternalData) ([]actionableProposalItem, error) {
 	covered := map[string]bool{}
-	var latestAppliedCodex *CodingAgentAutoUpdate
+	var latestAppliedAutoUpdates map[string]*CodingAgentAutoUpdate
 	err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT finding_id FROM agent_proposals WHERE finding_id != '' AND status IN ('open','approved','applying','dismissed','applied')`)
 		if err != nil {
@@ -1442,7 +1446,7 @@ func (a *App) unproposedActionableItems(ctx context.Context, ext systemSummaryEx
 		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return err
 		}
-		latestAppliedCodex, err = latestAppliedCodingAgentAutoUpdate(ctx, tx, autoUpdateProgramCodex)
+		latestAppliedAutoUpdates, err = latestAppliedCodingAgentAutoUpdates(ctx, tx)
 		return err
 	})
 	if err != nil {
@@ -1454,7 +1458,7 @@ func (a *App) unproposedActionableItems(ctx context.Context, ext systemSummaryEx
 		if covered[fid] {
 			continue
 		}
-		if isCodexFindingSupersededByAutoUpdate(finding, latestAppliedCodex) {
+		if isFindingSupersededByAnyAutoUpdate(finding, latestAppliedAutoUpdates) {
 			continue
 		}
 		items = append(items, actionableProposalItem{

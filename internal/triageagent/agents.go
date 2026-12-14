@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 	"unicode"
@@ -27,18 +28,24 @@ type CodingAgentInfo struct {
 type codingAgent interface {
 	info() CodingAgentInfo
 	command(Request) []string
+	// prepareInput supplies any run-specific arguments (such as a prompt file
+	// inside runTempDir) and the stdin stream for the coding agent process.
+	prepareInput(request Request, runTempDir string) (extraArgs []string, stdin io.Reader, err error)
+	// prepareHome runs right after the sandbox prepares or clears home, before
+	// the coding agent starts (for example to write a clean non-updating config).
+	prepareHome(home string) error
 	// env is the coding agent's own variables; home is the run's home.
 	env(request Request, home string) []string
 	serviceHosts(string) []ListedHost
 	readLine([]byte, *agentStream) ([]Event, error)
-	// sessionDirectory is where the coding agent keeps its session files,
-	// relative to the agent's home. It is the only part of the coding
+	// sessionDirectories are where the coding agent keeps its session files,
+	// relative to the agent's home. They are the only part of the coding
 	// agent's own files that a run in the agent's home keeps, because the
-	// next run of a triage session resumes its session from it.
-	sessionDirectory() string
+	// next run of a triage session resumes its session from them.
+	sessionDirectories() []string
 }
 
-func codingAgents() []codingAgent { return []codingAgent{claudeCode{}, codex{}} }
+func codingAgents() []codingAgent { return []codingAgent{claudeCode{}, codex{}, gemini{}, grok{}} }
 
 // CodingAgents lists the supported coding agents for pages and commands.
 func CodingAgents() []CodingAgentInfo {
@@ -64,7 +71,11 @@ func findCodingAgent(name string) codingAgent {
 func CheckSetup(codingAgent, credentialType, credential string) error {
 	agent := findCodingAgent(codingAgent)
 	if agent == nil {
-		return fmt.Errorf("unknown coding agent %q; valid values: claude_code, codex", codingAgent)
+		var validAgents []string
+		for _, candidate := range codingAgents() {
+			validAgents = append(validAgents, candidate.info().Name)
+		}
+		return fmt.Errorf("unknown coding agent %q; valid values: %s", codingAgent, strings.Join(validAgents, ", "))
 	}
 	var validTypes []string
 	valid := false
@@ -141,10 +152,32 @@ func ServiceHosts(codingAgent, credentialType string) []ListedHost {
 // agentStream is what one run has read from its coding agent so far.
 type agentStream struct {
 	sessionID   string
-	activeSteps map[string]bool // steps started and not yet ended, by the agent's ID
+	activeSteps map[string]bool             // steps started and not yet ended, by the agent's ID
+	stepText    map[string]*strings.Builder // incremental text buffers, by step ID
 	answer      string
 	final       *Event
 	lastError   string
+}
+
+func (stream *agentStream) appendStepText(id, delta string) {
+	if stream.stepText == nil {
+		stream.stepText = make(map[string]*strings.Builder)
+	}
+	buf := stream.stepText[id]
+	if buf == nil {
+		buf = &strings.Builder{}
+		stream.stepText[id] = buf
+	}
+	buf.WriteString(delta)
+}
+
+func (stream *agentStream) takeStepText(id string) string {
+	buf := stream.stepText[id]
+	if buf == nil {
+		return ""
+	}
+	delete(stream.stepText, id)
+	return buf.String()
 }
 
 func (stream *agentStream) startStep(id, kind, text string) Event {

@@ -764,3 +764,74 @@ git commit --quiet -m 'Free disk space on app002'
 		testGit(t, run.origin, "cat-file", "-e", "main:"+path)
 	}
 }
+
+func TestPerRunUsageAccumulatesAcrossResumedRuns(t *testing.T) {
+	parallelStartingProcesses(t)
+	r := newTriageSessionRig(t, true)
+
+	r.alert(t, "warn", "Disk of app002 is 97% full", "")
+	r.drive(t)
+	first := r.nextRun(t)
+	sendTriageEvent(t, first, triageagent.Event{Event: "session", SessionID: "grok-session-1"})
+	cost1 := 0.012
+	r.advance(time.Minute)
+	r.alert(t, "sos", "app002 stopped answering", "app002")
+	r.drive(t)
+	r.end(t, first, triageagent.Event{
+		Event:                        "finished",
+		Answer:                       "First turn done.",
+		CodingAgentSessionTotalUsage: &triageagent.Usage{CostInUSDollars: &cost1, InputTokens: 1000, CachedInputTokens: 400, OutputTokens: 50},
+		CodingAgentUsageIsPerRun:     true,
+	})
+
+	r.drive(t)
+	second := r.nextRun(t)
+	if second.request.Action != "resume" {
+		t.Fatalf("second run action = %q, want resume", second.request.Action)
+	}
+	sendTriageEvent(t, second, triageagent.Event{Event: "session", SessionID: "grok-session-1"})
+	cost2 := 0.010
+	r.advance(time.Minute)
+	r.alert(t, "warn", "Disk of app002 is 99% full", "app002-disk")
+	r.drive(t)
+	r.end(t, second, triageagent.Event{
+		Event:                        "failed",
+		Reason:                       "upstream 529",
+		CodingAgentSessionTotalUsage: &triageagent.Usage{CostInUSDollars: &cost2, InputTokens: 300, CachedInputTokens: 100, OutputTokens: 15},
+		CodingAgentUsageIsPerRun:     true,
+	})
+
+	r.drive(t)
+	third := r.nextRun(t)
+	if third.request.Action != "resume" {
+		t.Fatalf("third run action = %q, want resume", third.request.Action)
+	}
+	sendTriageEvent(t, third, triageagent.Event{Event: "session", SessionID: "grok-session-1"})
+	cost3 := 0.025
+	r.end(t, third, triageagent.Event{
+		Event:                        "finished",
+		Answer:                       "Third turn done.",
+		CodingAgentSessionTotalUsage: &triageagent.Usage{CostInUSDollars: &cost3, InputTokens: 600, CachedInputTokens: 250, OutputTokens: 30},
+		CodingAgentUsageIsPerRun:     true,
+	})
+
+	var ownIn, ownCached, ownOut, totalIn, totalCached, totalOut int64
+	var ownCost, totalCost float64
+	err := r.a.Store.db.QueryRow(`SELECT cost_in_us_dollars, input_tokens, cached_input_tokens, output_tokens,
+		coding_agent_session_total_cost_in_us_dollars, coding_agent_session_total_input_tokens,
+		coding_agent_session_total_cached_input_tokens, coding_agent_session_total_output_tokens
+		FROM triage_agent_runs WHERE coding_agent_session_id='grok-session-1' ORDER BY rowid DESC LIMIT 1`).
+		Scan(&ownCost, &ownIn, &ownCached, &ownOut, &totalCost, &totalIn, &totalCached, &totalOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ownIn != 600 || ownCached != 250 || ownOut != 30 {
+		t.Fatalf("third run own tokens = (%d, %d, %d), want (600, 250, 30)", ownIn, ownCached, ownOut)
+	}
+	if totalIn != 1900 || totalCached != 750 || totalOut != 95 {
+		t.Fatalf("session total tokens = (%d, %d, %d), want (1900, 750, 95)", totalIn, totalCached, totalOut)
+	}
+	if ownCost < 0.0249 || ownCost > 0.0251 || totalCost < 0.0469 || totalCost > 0.0471 {
+		t.Fatalf("costs = own %f total %f, want 0.025 and 0.047", ownCost, totalCost)
+	}
+}

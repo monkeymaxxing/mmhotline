@@ -1,6 +1,10 @@
 package triageagent
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"io"
+	"strings"
+)
 
 type claudeCode struct{}
 
@@ -31,9 +35,15 @@ func (claudeCode) env(request Request, _ string) []string {
 	return append(values, "CLAUDE_CODE_OAUTH_TOKEN="+request.Credential)
 }
 
-// sessionDirectory: Claude Code's auto memory is also kept there, so env
+func (claudeCode) prepareInput(request Request, _ string) ([]string, io.Reader, error) {
+	return nil, strings.NewReader(request.Prompt), nil
+}
+
+func (claudeCode) prepareHome(string) error { return nil }
+
+// sessionDirectories: Claude Code's auto memory is also kept there, so env
 // turns it off.
-func (claudeCode) sessionDirectory() string { return ".claude/projects" }
+func (claudeCode) sessionDirectories() []string { return []string{".claude/projects"} }
 
 func (claudeCode) serviceHosts(string) []ListedHost {
 	return []ListedHost{{Host: "api.anthropic.com", Port: 443, ListedBecause: "Claude Code's model API"}}

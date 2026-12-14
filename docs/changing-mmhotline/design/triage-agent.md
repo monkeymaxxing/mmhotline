@@ -125,10 +125,15 @@ then steer every later run. So each run limits what reaches the next:
 
 What stays, and why:
 
-- The coding agents' session files, `~/.claude/projects/` and
-  `~/.codex/sessions/`, because the next run of a triage session resumes
-  its session from them. On 2026-11-23, Claude Code 2.1.330 and Codex
-  0.171.0 each resumed a session in a home that held nothing else.
+- The coding agents' session files, `~/.claude/projects/`,
+  `~/.codex/sessions/`, `~/.gemini/antigravity-cli/conversations/`, and
+  `~/.grok/sessions/`, because the next run of a triage session resumes
+  its session from them. For Grok, MMHotline also rewrites a fresh minimal
+  `~/.grok/config.toml` after clearing the home so auto-updates, telemetry,
+  and feedback stay turned off while hooks and plugins cannot persist across
+  runs. On 2026-11-23, Claude Code 2.1.330 and Codex 0.171.0 each resumed a
+  session in a home that held nothing else; on 2026-12-14, Antigravity CLI
+  1.5.30 and Grok CLI 1.0.112 each resumed a session the same way.
 - The agent's SSH key and Git settings, `~/.ssh/` and `~/.gitconfig`, which
   the team's setup made. Only the coding agent's own Git reads
   `~/.gitconfig`, for the agent's commit name, email address, and signing
@@ -549,6 +554,8 @@ settings file's `triage_agent` section
 | Codex | `codex` | `api_key` | Sets `CODEX_API_KEY` | `api.openai.com:443` |
 | Codex | `codex` | `access_token`, a Codex access token (ChatGPT Business and Enterprise) | Sets `CODEX_ACCESS_TOKEN` | `chatgpt.com:443`, `auth.openai.com:443` |
 | Codex | `codex` | `chatgpt_sign_in`, the content of `auth.json` after `codex login` | Writes `$CODEX_HOME/auth.json` for the run and reads it back | `chatgpt.com:443`, `auth.openai.com:443` |
+| Gemini (Antigravity CLI, `agy`) | `gemini` | `api_key` | Sets `GEMINI_API_KEY` | `generativelanguage.googleapis.com:443` |
+| Grok | `grok` | `api_key` | Sets `XAI_API_KEY` | `api.x.ai:443` |
 
 The listed hosts follow the credential type. With an API key, Codex calls
 OpenAI's API. With a ChatGPT sign-in or a Codex access token, Codex calls
@@ -1714,16 +1721,26 @@ The connection supports four actions: start, read steps, stop, and resume.
 The list below also explains the model and reasoning effort arguments.
 
 - **Start a run:** `claude -p --output-format stream-json --verbose
-  --dangerously-skip-permissions --model MODEL --effort LEVEL`, or
+  --dangerously-skip-permissions --model MODEL --effort LEVEL`,
   `codex exec --json --skip-git-repo-check
   --dangerously-bypass-approvals-and-sandbox -m MODEL
-  -c model_reasoning_effort="LEVEL" -`, with
+  -c model_reasoning_effort="LEVEL" -` (with
   `-c cli_auth_credentials_store="file"` before the `-` for a ChatGPT
-  sign-in. The prompt goes to the coding agent
-  on standard input, never in the command line, so a prompt that starts with
-  `-` cannot become a flag. The coding agent's own permission prompts and
-  sandbox are off because the fence above is the sandbox, and a prompt in a
-  run nobody watches would stop the run.
+  sign-in),
+  `agy --input-format stream-json --output-format stream-json
+  --dangerously-skip-permissions --disable-slash-commands
+  --settings '{"modelProvider":"gemini","useG1Credits":false}'
+  --model MODEL --effort LEVEL`, or
+  `grok --output-format streaming-messages-json --always-approve --no-plan
+  --disallowed-tools ask_user_question -m MODEL --effort LEVEL
+  --prompt-file TEMP_PROMPT_FILE`.
+  The prompt goes to the coding agent on standard input (plain text for
+  Claude Code and Codex; one stream-json user message line for Gemini) or
+  through a `0600` file inside the run's private `/tmp` (for Grok), never
+  in the command line, so a prompt that starts with `-` cannot become a
+  flag and never appears in process listings. The coding agent's own
+  permission prompts and sandbox are off because the fence above is the
+  sandbox, and a prompt in a run nobody watches would stop the run.
 - **Model and reasoning effort:** `MODEL` and `LEVEL` are the setup's
   `model` and `reasoning_effort`. The configured coding agent uses the setup's
   model and reasoning effort on triage runs, software reviews, playbook
@@ -1749,10 +1766,12 @@ The list below also explains the model and reasoning effort arguments.
   after 10 seconds. The run reports the coding agent's session ID, so a
   later run can resume the coding agent's session.
 - **Resume the coding agent:** the start command with
-  `--resume SESSION_ID` for Claude Code, or
+  `--resume SESSION_ID` for Claude Code,
   `codex exec resume ... -m MODEL -c model_reasoning_effort="LEVEL"
-  SESSION_ID -`, in a new run. The session files persist in the agent's home
-  between runs.
+  SESSION_ID -` for Codex,
+  `--conversation SESSION_ID` for Gemini, or
+  `-r SESSION_ID` for Grok, in a new run. The session files persist in the
+  agent's home between runs.
 
 Each coding agent's connection also sets the coding agent's environment
 and lists the coding agent service's hosts. Claude Code gets
@@ -1761,16 +1780,24 @@ API. Codex also tries hosts it can work without, such
 as `chatgpt.com` with an API key; the proxy refuses and records them. Codex
 sends an `error` event for a retry Codex recovers from. An `error` event
 alone fails a run only when the Codex turn never completes. Codex's error items,
-such as a missing helper program, appear as message steps.
+such as a missing helper program, appear as message steps. Gemini (`agy`)
+runs with `modelProvider: "gemini"` and `useG1Credits: false`, so it
+contacts only `generativelanguage.googleapis.com:443`; any background
+telemetry attempt (such as `play.googleapis.com:443`) is refused by the
+proxy and ignored by the CLI. Grok gets `GROK_TELEMETRY_ENABLED=false`,
+`GROK_FEEDBACK_ENABLED=false`, and a fresh `~/.grok/config.toml` disabling
+auto-update, telemetry, and feedback, contacting only `api.x.ai:443`.
 
 ### Supported coding agent versions
 
-MMHotline supports **Codex 0.166.0 or newer** and **Claude Code 2.1.325 or
-newer**. A team moves its coding agent to a newer version when it wants a
-newer model, without waiting for an MMHotline release. Codex 0.166.0 is the
-version whose source the Codex access token and ChatGPT sign-in support was
-built from ([triage agent setup](#triage-agent-setup)). Real runs used Codex
-0.164.0, 0.169.0, and 0.171.0, and Claude Code 2.1.325 and 2.1.330
+MMHotline supports **Codex 0.166.0 or newer**, **Claude Code 2.1.325 or
+newer**, **Antigravity CLI (`agy`) 1.5.30 or newer**, and **Grok CLI
+1.0.112 or newer**. A team moves its coding agent to a newer version when
+it wants a newer model, without waiting for an MMHotline release. Codex
+0.166.0 is the version whose source the Codex access token and ChatGPT
+sign-in support was built from ([triage agent setup](#triage-agent-setup)).
+Real runs used Codex 0.164.0, 0.169.0, and 0.171.0, Claude Code 2.1.325
+and 2.1.330, Antigravity CLI 1.5.30, and Grok CLI 1.0.112
 ([validation](../validation.md)).
 
 What MMHotline relies on in each coding agent, and what a newer version
@@ -1778,10 +1805,10 @@ that changed it does:
 
 | What MMHotline relies on | A newer version that changed it |
 | --- | --- |
-| The command-line options in [the connection](#the-connection-to-each-coding-agent) | The coding agent exits with an error. The run fails with "Codex exited unexpectedly" and the end of the coding agent's standard error |
-| The JSON events: for Codex `thread.started`, `item.started`, `item.completed` with `agent_message`, `turn.completed`, and `turn.failed`; for Claude Code `system` with the session ID and `result` | A missing final event fails the run with "Codex exited without reporting a result". A missing answer fails the setup test and the sign-in check, which look for the test sentence. Event and item types MMHotline does not know are ignored or shown as tool steps |
+| The command-line options in [the connection](#the-connection-to-each-coding-agent) | The coding agent exits with an error. The run fails with "<Agent> exited unexpectedly" and the end of the coding agent's standard error |
+| The JSON events: for Codex `thread.started`, `item.started`, `item.completed` with `agent_message`, `turn.completed`, and `turn.failed`; for Claude Code `system` with the session ID and `result`; for Gemini `init`, `step_update`, and `result`; for Grok `system`, `assistant`, `user`, and `result` | A missing final event fails the run with "<Agent> exited without reporting a result". A missing answer fails the setup test and the sign-in check, which look for the test sentence. Event and item types MMHotline does not know are ignored or shown as tool steps |
 | The hosts listed for each credential type | The proxy refuses an unlisted host and records it with the run, and the triage agent page offers to add it. The run fails with the coding agent's connection error |
-| The session files' place, `~/.codex/sessions/` or `~/.claude/projects/` | A resumed run fails with the coding agent's own error, so the SOS wakes the person on call ([when the agent cannot run](#when-the-agent-cannot-run)) |
+| The session files' place, `~/.codex/sessions/`, `~/.claude/projects/`, `~/.gemini/antigravity-cli/conversations/`, or `~/.grok/sessions/` | A resumed run fails with the coding agent's own error, so the SOS wakes the person on call ([when the agent cannot run](#when-the-agent-cannot-run)) |
 | The fields of Codex's `auth.json` | The copy fails MMHotline's check and is not saved; the run's record names the reason |
 | Nothing about where the coding agent reads settings | Each run clears the agent's home, so a new settings place cannot carry over ([what a run leaves for the next](#what-a-run-leaves-for-the-next)) |
 
@@ -1792,15 +1819,15 @@ its coding agent's version
 
 ### What a run used
 
-Claude Code reports cost in US dollars and tokens; Codex reports tokens only.
-Claude Code and Codex each report input tokens, cached input tokens, and
+Claude Code and Grok report cost in US dollars and tokens; Codex and Gemini
+report tokens only. All four report input tokens, cached input tokens, and
 output tokens. Cached input tokens are the part of the input that the
 model's service read from its cache,
 which costs much less; in a long run most of the input is cached, so input
 tokens alone overstate the cost.
 
-Claude Code and Codex report cumulative usage for the coding agent's session.
-After a resume, the numbers include the coding agent session's earlier runs:
+Claude Code, Codex, and Gemini report cumulative usage for the coding
+agent's session; Grok reports per-run usage for each invocation:
 
 - Codex: `turn.completed` carries `usage` with `input_tokens`, which includes
   `cached_input_tokens`, and `output_tokens`. After `codex exec resume`,
@@ -1812,6 +1839,16 @@ After a resume, the numbers include the coding agent session's earlier runs:
   Codex each report cumulative session usage. A model's input is its
   `inputTokens`, `cacheReadInputTokens`, and
   `cacheCreationInputTokens`; the cache reads are its cached input.
+- Gemini (`agy`): the `result` event carries cumulative `usage` across
+  `--conversation` resumes, with uncached `input_tokens`, `cached_input_tokens`,
+  and `output_tokens` (which already includes `thinking_tokens`). MMHotline
+  records total input as `input_tokens + cached_input_tokens` so it matches
+  Claude Code and Codex.
+- Grok: the `result` event carries per-run `total_cost_usd` and `usage`
+  (`input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`,
+  and `output_tokens`) even after `-r SESSION_ID`. The Grok adapter sets
+  `coding_agent_usage_is_per_run: true` on its final event, and MMHotline
+  adds each resumed run's usage onto the session's previous cumulative total.
 
 The run's final event carries the coding agent session's cumulative cost
 and token counts as `coding_agent_session_total_usage`.
@@ -6205,26 +6242,38 @@ instead of `approved` and `refused`:
 
 ## Automatic coding agent updates
 
-Fast-moving pinned coding-agent harnesses (`codex` under `vars.stack_software.codex`
-in `mmx_project_settings.yml`; `claude_code` already auto-updates through
-Anthropic's apt repository) can be kept up to date automatically when the
-optional `triage_agent.auto_update_coding_agent` section is present. Core fleet
+Fast-moving pinned coding-agent harnesses (`codex`, `gemini`, and `grok`
+under `vars.stack_software.<agent>` in `mmx_project_settings.yml`;
+`claude_code` already auto-updates through Anthropic's apt repository) can
+be kept up to date automatically when the optional
+`triage_agent.auto_update_coding_agent` section is present. Core fleet
 tools (`mmx`, `mmhotline`, `mmwatchdog`, `doubleshell`, `litestream`, `rclone`)
 stay on 1-click administrator proposals.
 
 - **Cadence and cooldown:** defaults to weekly (`every_days: 7`, range 1 to 365)
   with a 72-hour release cooldown (`min_release_age_hours: 72`, range 0 to 720).
-- **Deterministic discovery and verification:** MMHotline queries GitHub's
-  Releases API directly over an SSRF-safe, non-redirecting HTTPS client
-  (no LLM involved), filters out drafts, prereleases, releases younger than the
-  cooldown, major-version jumps, and previously rolled-back versions, compares
-  strictly by semantic version (`major.minor.patch`), requires an upstream
-  SHA-256 digest (GitHub release asset `digest` or `*SHA256SUMS`), and
-  independently downloads and hashes the release archive in Go before editing
-  anything.
+  Single-latest upstream feeds (`gemini` and `grok`) remember a seen
+  waiting candidate and its exact cooldown deadline in
+  `coding_agent_auto_updates` so the loop wakes up when cooldown finishes
+  and cannot starve behind rapid subsequent releases.
+- **Deterministic discovery and verification:** MMHotline queries each
+  vendor's release source directly over an SSRF-safe, non-redirecting HTTPS
+  client (no LLM involved), filters out drafts, prereleases, releases
+  younger than the cooldown, major-version jumps, and previously rolled-back
+  versions, compares strictly by semantic version (`major.minor.patch`), and
+  verifies download integrity in Go before editing anything:
+  - `codex`: GitHub Releases API + upstream SHA-256 (`digest` or `*SHA256SUMS`),
+    independently hashed.
+  - `gemini`: Antigravity Linux x64 release manifest
+    (`storage.googleapis.com/antigravity-public/antigravity-cli/releases-linux-x64.json`)
+    + archive `Last-Modified` age check + manifest `sha512` verification,
+    then computed SHA-256 pinned in `mmx_project_settings.yml`.
+  - `grok`: `https://x.ai/cli/stable` + pinned `https://x.ai/cli/grok-<ver>-linux-x86_64.zst`
+    URL + `Last-Modified` age check + GCS `x-goog-hash` MD5 verification,
+    then computed SHA-256 pinned in `mmx_project_settings.yml`.
 - **Surgical pin edit and narrow deployment:** MMHotline edits only the three
   scalar lines (`version`, `download_url`, `sha256`) under
-  `vars.stack_software.codex` in `mmx_project_settings.yml` (preserving
+  `vars.stack_software.<agent>` in `mmx_project_settings.yml` (preserving
   comments and formatting), validates the candidate tree with `mmx validate`,
   commits on trusted `origin/main`, and deploys exclusively through the
   dedicated `playbooks/update_coding_agent.yml` playbook so unrelated pending
@@ -6233,15 +6282,16 @@ stay on 1-click administrator proposals.
   install slot so no triage or review run can start concurrently.
 - **Real sandboxed smoke check and automatic rollback:** After installation,
   MMHotline runs `purpose='auto_update_smoke_check'` inside the real systemd
-  sandbox with an empty home directory, bypassing the `/v1/models` shortcut
-  even for `api_key` setups so the newly installed `codex` binary actually
-  executes. On pass, the update succeeds quietly (reported as one calm line in
-  the next periodic system summary) and supersedes open Codex proposals and
-  stale Codex findings. On playbook execution failure or smoke-check failure,
-  MMHotline verifies `origin/main` still carries its pin, pushes a revert
-  commit, re-runs `playbooks/update_coding_agent.yml`, blacklists the failed
-  version from automatic retries, and sends one `warn` alert (or `sos` if the
-  rollback itself fails) in a separate transaction. Unfinished updates in
-  `pushing`, `deploying`, `verifying`, or `rolling_back` are reconciled ahead
-  of any new discovery after a restart or triage-session preemption.
+  sandbox with an empty home directory, bypassing the vendor models-list
+  shortcut even for `api_key` setups so the newly installed binary actually
+  executes. On pass, the update succeeds quietly (reported as one calm line
+  in the next periodic system summary) and supersedes open proposals and
+  stale findings for that harness. On playbook execution failure or
+  smoke-check failure, MMHotline verifies `origin/main` still carries its
+  pin, pushes a revert commit, re-runs `playbooks/update_coding_agent.yml`,
+  blacklists the failed version from automatic retries, and sends one `warn`
+  alert (or `sos` if the rollback itself fails) in a separate transaction.
+  Unfinished updates in `pushing`, `deploying`, `verifying`, or
+  `rolling_back` are reconciled ahead of any new discovery after a restart
+  or triage-session preemption.
 

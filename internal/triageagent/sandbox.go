@@ -141,6 +141,19 @@ func RunInsideSandbox(ctx context.Context, in io.Reader, out io.Writer, settings
 	} else if err := clearAgentHome(home); err != nil {
 		return fail(err)
 	}
+	if err := agent.prepareHome(home); err != nil {
+		return fail(fmt.Errorf("prepare the coding agent's home: %w", err))
+	}
+	runTempDir, err := os.MkdirTemp("/tmp", "mmhotline-run-input-")
+	if err != nil {
+		return fail(fmt.Errorf("make the run's temporary directory: %w", err))
+	}
+	defer os.RemoveAll(runTempDir)
+	extraArgs, stdin, err := agent.prepareInput(request, runTempDir)
+	if err != nil {
+		return fail(fmt.Errorf("prepare %s input: %w", agent.info().Title, err))
+	}
+	args = append(args, extraArgs...)
 	if request.SystemsRepositoryBaseCommitID != "" {
 		// In the run's home: Claude Code reads the CLAUDE.md files of the
 		// working directory's parents.
@@ -197,7 +210,7 @@ func RunInsideSandbox(ctx context.Context, in io.Reader, out io.Writer, settings
 		defer signIn.end()
 	}
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	command.Stdin = strings.NewReader(request.Prompt)
+	command.Stdin = stdin
 	standardOutput, outputPipe, err := os.Pipe()
 	if err != nil {
 		return fail(err)
@@ -398,7 +411,7 @@ func checkRequest(request Request) error {
 func clearAgentHome(home string) error {
 	kept := []string{".ssh", ".gitconfig"}
 	for _, agent := range codingAgents() {
-		kept = append(kept, agent.sessionDirectory())
+		kept = append(kept, agent.sessionDirectories()...)
 	}
 	return clearDirectoryExcept(home, "", kept)
 }

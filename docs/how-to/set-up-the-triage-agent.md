@@ -445,11 +445,21 @@ has the inventory address `203.0.113.11` and the private address
    sudo install -m 0755 codex-package/bin/codex codex-package/bin/codex-code-mode-host codex-package/codex-path/rg /usr/local/bin/
    ```
 
+   For Gemini (`coding_agent: gemini`), install Google's standalone
+   Antigravity CLI (`agy`) binary from its Linux x86-64 release archive into
+   `/usr/local/bin/agy`. For Grok (`coding_agent: grok`), download and
+   decompress xAI's standalone Linux x86-64 binary from
+   `https://x.ai/cli/grok-VERSION-linux-x86_64.zst` into
+   `/usr/local/bin/grok`.
+
    **Check:** `/usr/local/bin/claude --version` prints the version, such as
    `2.1.325 (Claude Code)`. For Codex, `codex --version` prints such as
    `codex-cli 0.169.0`, and `rg --version` prints such as
-   `ripgrep 15.2.0 (rev e89fff89ac)`. MMHotline needs Codex 0.166.0 or
-   newer, or Claude Code 2.1.325 or newer; a newer version is fine
+   `ripgrep 15.2.0 (rev e89fff89ac)`. For Gemini, `agy --version` prints the
+   Antigravity CLI version (such as `1.5.30`). For Grok, `grok --version`
+   prints the Grok CLI version (such as `1.0.112`). MMHotline needs Codex
+   0.166.0 or newer, Claude Code 2.1.325 or newer, Antigravity CLI (`agy`)
+   1.5.30 or newer, or Grok CLI 1.0.112 or newer; a newer version is fine
    ([moving to a newer coding agent version](#moving-to-a-newer-coding-agent-version)).
 
 2. **Get the agent's credential.** An API key is the most dependable
@@ -472,6 +482,15 @@ has the inventory address `203.0.113.11` and the private address
      API key is not possible.
      [Keep the agents signed in](keep-the-agents-signed-in.md#make-a-chatgpt-sign-in-for-mmhotline)
      says how to make it.
+   - **Gemini (Antigravity CLI, `agy`) with an API key:** a Gemini API key
+     from Google AI Studio (`https://aistudio.google.com/app/api-keys`), as
+     `credential_type: api_key`. Turn on billing for the Google project so
+     paid API use keeps server logs out of Google's training data and avoids
+     free-tier rate limits.
+   - **Grok with an API key:** an xAI API key from `https://console.x.ai`,
+     as `credential_type: api_key`. Add API credits and leave any
+     data-sharing discount turned off so server logs stay out of xAI's
+     training data.
 
 3. **Add the `systems_repository_commits` and `triage_agent` sections to
    the settings file,** with
@@ -531,7 +550,10 @@ has the inventory address `203.0.113.11` and the private address
    - `model`: the most capable model your account offers that still answers
      within a few minutes. For Claude Code, an alias such as `opus` always
      runs the newest model of its family. For Codex, `codex debug models`
-     lists the models.
+     lists the models. For Gemini, `agy models` lists available models when
+     `modelProvider` is `gemini` (choose a model that accepts `--effort`,
+     such as `gemini-3.1-pro` or `gemini-3.8-flash`). For Grok, `grok models`
+     lists available models (such as `grok-4.6`).
    - `reasoning_effort`: how hard the model thinks before it answers, such
      as `high`. A higher level costs more and takes longer.
    - `internet_access: listed_hosts_only` lets the agent reach its coding

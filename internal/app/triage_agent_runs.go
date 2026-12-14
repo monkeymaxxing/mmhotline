@@ -893,8 +893,10 @@ func (a *App) finishTriageAgentRun(run *triageAgentActiveRun, event triageagent.
 	}
 	now := a.Now().Unix()
 	err := a.Store.WithTransaction(context.Background(), func(tx *sql.Tx) error {
-		// A resumed coding agent session reports its total so far: the run's
-		// own use is what the session used after its latest finished run.
+		// A resumed coding agent session normally reports its total so far:
+		// the run's own use is what the session used after its latest finished
+		// run. Agents that report per-run usage instead set
+		// CodingAgentUsageIsPerRun, in which case total is accumulated here.
 		// A run that reported no total, such as a failed one, records none.
 		own := total
 		if run.request.Action == "resume" && event.CodingAgentSessionTotalUsage != nil {
@@ -902,7 +904,11 @@ func (a *App) finishTriageAgentRun(run *triageAgentActiveRun, event triageagent.
 			if err != nil {
 				return err
 			}
-			own = usageAfter(total, earlier)
+			if event.CodingAgentUsageIsPerRun {
+				total = usagePlus(earlier, own)
+			} else {
+				own = usageAfter(total, earlier)
+			}
 		}
 		_, err := tx.Exec(`UPDATE triage_agent_runs SET state=?,ended_at=?,answer=?,failure_reason=?,end_cause=?,cost_in_us_dollars=?,input_tokens=?,cached_input_tokens=?,output_tokens=?,coding_agent_session_total_cost_in_us_dollars=?,coding_agent_session_total_input_tokens=?,coding_agent_session_total_cached_input_tokens=?,coding_agent_session_total_output_tokens=?,coding_agent_session_id=CASE WHEN ?='' THEN coding_agent_session_id ELSE ? END WHERE id=?`,
 			event.Event, now, event.Answer, event.Reason, cause, own.CostInUSDollars, own.InputTokens, own.CachedInputTokens, own.OutputTokens, total.CostInUSDollars, total.InputTokens, total.CachedInputTokens, total.OutputTokens, event.SessionID, event.SessionID, run.id)
@@ -983,13 +989,14 @@ func (a *App) finishTriageAgentRun(run *triageAgentActiveRun, event triageagent.
 }
 
 // codingAgentSessionTotalUsage is the total the coding agent session
-// sessionID had used when its latest finished run other than runID ended,
-// or nothing when it has none. Only a finished run reports a total; a failed
-// or stopped run's use is in the next total.
+// sessionID had used when its latest finished or usage-bearing run other than
+// runID ended, or nothing when it has none. Cumulative agents emit usage only
+// on finished runs; per-run agents (such as Grok) may also report usage on
+// failed results so those charges are not lost across resumes.
 func codingAgentSessionTotalUsage(tx *sql.Tx, sessionID, runID string) (triageagent.Usage, error) {
 	var total triageagent.Usage
 	var cost sql.NullFloat64
-	err := tx.QueryRow(`SELECT coding_agent_session_total_cost_in_us_dollars,coding_agent_session_total_input_tokens,coding_agent_session_total_cached_input_tokens,coding_agent_session_total_output_tokens FROM triage_agent_runs WHERE coding_agent_session_id=? AND id!=? AND state='finished' ORDER BY started_at DESC,rowid DESC LIMIT 1`, sessionID, runID).Scan(&cost, &total.InputTokens, &total.CachedInputTokens, &total.OutputTokens)
+	err := tx.QueryRow(`SELECT coding_agent_session_total_cost_in_us_dollars,coding_agent_session_total_input_tokens,coding_agent_session_total_cached_input_tokens,coding_agent_session_total_output_tokens FROM triage_agent_runs WHERE coding_agent_session_id=? AND id!=? AND (state='finished' OR coding_agent_session_total_cost_in_us_dollars IS NOT NULL OR coding_agent_session_total_input_tokens>0 OR coding_agent_session_total_cached_input_tokens>0 OR coding_agent_session_total_output_tokens>0) ORDER BY started_at DESC,rowid DESC LIMIT 1`, sessionID, runID).Scan(&cost, &total.InputTokens, &total.CachedInputTokens, &total.OutputTokens)
 	if errors.Is(err, sql.ErrNoRows) {
 		return triageagent.Usage{}, nil
 	}
@@ -997,6 +1004,26 @@ func codingAgentSessionTotalUsage(tx *sql.Tx, sessionID, runID string) (triageag
 		total.CostInUSDollars = &cost.Float64
 	}
 	return total, err
+}
+
+// usagePlus adds a single run's usage onto earlier cumulative session usage.
+func usagePlus(earlier, runUsage triageagent.Usage) triageagent.Usage {
+	sum := triageagent.Usage{
+		InputTokens:       earlier.InputTokens + runUsage.InputTokens,
+		CachedInputTokens: earlier.CachedInputTokens + runUsage.CachedInputTokens,
+		OutputTokens:      earlier.OutputTokens + runUsage.OutputTokens,
+	}
+	if earlier.CostInUSDollars != nil || runUsage.CostInUSDollars != nil {
+		var cost float64
+		if earlier.CostInUSDollars != nil {
+			cost += *earlier.CostInUSDollars
+		}
+		if runUsage.CostInUSDollars != nil {
+			cost += *runUsage.CostInUSDollars
+		}
+		sum.CostInUSDollars = &cost
+	}
+	return sum
 }
 
 // usageAfter is what a coding agent session used after it had used earlier,

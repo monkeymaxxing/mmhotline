@@ -93,8 +93,11 @@ type Event struct {
 	Answer    string `json:"answer,omitempty"`
 	// CodingAgentSessionTotalUsage, on finished, is what the coding agent
 	// session has used so far, as the coding agent reports it: after a
-	// resume, its earlier runs included. MMHotline works out the run's own.
+	// resume, its earlier runs included (unless CodingAgentUsageIsPerRun is
+	// true, in which case the counts are for this run alone). MMHotline works
+	// out the run's own and the session's cumulative totals.
 	CodingAgentSessionTotalUsage *Usage `json:"coding_agent_session_total_usage,omitempty"`
+	CodingAgentUsageIsPerRun     bool   `json:"coding_agent_usage_is_per_run,omitempty"`
 	Reason                       string `json:"reason,omitempty"`
 	// StoppedBeforeSessionID, on failed, says MMHotline's stop ended the run
 	// before the coding agent reported its session, so nothing can resume

@@ -180,7 +180,7 @@ MMHotline differs in these ways:
   you choose, such as Pushover for emergency alerts or [Twilio](https://www.twilio.com/) for phone
   calls.
 - **Your coding agent can answer first.** MMHotline can give each `warn`
-  and `sos` alert to your own Claude or Codex before it wakes a person.
+  and `sos` alert to your own Claude, Codex, Gemini, or Grok before it wakes a person.
 - **One team per installation.** MMHotline doesn't route alerts between teams. A company with several teams runs one MMHotline per team.
 
 ## What you get
@@ -220,7 +220,7 @@ person checks the result. These parts of MMHotline are made for that:
 ### Your coding agent answers first
 
 MMHotline can give each `warn` and `sos` alert to a **triage agent** before
-it wakes a person. The triage agent is your own Claude or Codex. It
+it wakes a person. The triage agent is your own Claude, Codex, Gemini, or Grok. It
 looks into the alert, reports what it found, and proposes a fix or runs one.
 Rules in the settings file say which fixes the triage agent may run without
 a person, and which fixes a person must approve.

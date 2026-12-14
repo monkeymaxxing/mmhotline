@@ -13,15 +13,81 @@ import (
 // list, which costs nothing and proves the key, instead of running the
 // coding agent: docs/changing-mmhotline/design/triage-agent.md#the-daily-sign-in-check.
 
+// codingAgentVendorSpec describes one coding agent vendor's API-key models
+// list probe and human-readable vendor name.
+type codingAgentVendorSpec struct {
+	vendor        string
+	defaultBase   string
+	fakePath      string
+	modelsPath    []string
+	setAuthHeader func(req *http.Request, credential string)
+}
+
+func setBearerAuthHeader(req *http.Request, credential string) {
+	req.Header.Set("Authorization", "Bearer "+credential)
+}
+
+func setAnthropicAuthHeader(req *http.Request, credential string) {
+	req.Header.Set("x-api-key", credential)
+	req.Header.Set("anthropic-version", anthropicAPIVersion)
+}
+
+func setGeminiAuthHeader(req *http.Request, credential string) {
+	req.Header.Set("x-goog-api-key", credential)
+}
+
+var codingAgentVendorSpecs = map[string]codingAgentVendorSpec{
+	"claude_code": {
+		vendor:        "Anthropic",
+		defaultBase:   "https://api.anthropic.com",
+		fakePath:      "/anthropic",
+		modelsPath:    []string{"v1", "models"},
+		setAuthHeader: setAnthropicAuthHeader,
+	},
+	"codex": {
+		vendor:        "OpenAI",
+		defaultBase:   "https://api.openai.com",
+		fakePath:      "/openai",
+		modelsPath:    []string{"v1", "models"},
+		setAuthHeader: setBearerAuthHeader,
+	},
+	"gemini": {
+		vendor:        "Google",
+		defaultBase:   "https://generativelanguage.googleapis.com",
+		fakePath:      "/gemini",
+		modelsPath:    []string{"v1beta", "models"},
+		setAuthHeader: setGeminiAuthHeader,
+	},
+	"grok": {
+		vendor:        "xAI",
+		defaultBase:   "https://api.x.ai",
+		fakePath:      "/xai",
+		modelsPath:    []string{"v1", "models"},
+		setAuthHeader: setBearerAuthHeader,
+	},
+}
+
+func codingAgentVendorName(codingAgent string) string {
+	if spec, ok := codingAgentVendorSpecs[codingAgent]; ok {
+		return spec.vendor
+	}
+	return codingAgentTitle(codingAgent)
+}
+
 // codingAgentAPIBaseURLs are the vendors' API addresses the API-key sign-in
 // check asks, by coding agent. With the development fake sending services
 // (MMHOTLINE_FAKE_SENDING_SERVICES_URL), the check asks their stand-ins
 // instead, as every other outside service does; package tests set their own.
 func codingAgentAPIBaseURLs(fakeSendingServicesURL string) map[string]string {
-	if fakeSendingServicesURL != "" {
-		return map[string]string{"claude_code": fakeSendingServicesURL + "/anthropic", "codex": fakeSendingServicesURL + "/openai"}
+	urls := make(map[string]string, len(codingAgentVendorSpecs))
+	for name, spec := range codingAgentVendorSpecs {
+		if fakeSendingServicesURL != "" {
+			urls[name] = fakeSendingServicesURL + spec.fakePath
+		} else {
+			urls[name] = spec.defaultBase
+		}
 	}
-	return map[string]string{"claude_code": "https://api.anthropic.com", "codex": "https://api.openai.com"}
+	return urls
 }
 
 // modelsListCheckTimeLimit ends an API-key sign-in check. A models list
@@ -49,12 +115,13 @@ func checksSignInWithModelsList(purpose, credentialType string) bool {
 // reason otherwise. The reason never shows the key: MMHotline sends the key
 // only in a header and reads nothing of the answer but its status.
 func (a *App) checkAPIKeyWithModelsList(ctx context.Context, request triageagent.Request) triageagent.Event {
-	vendor := map[string]string{"claude_code": "Anthropic", "codex": "OpenAI"}[request.CodingAgent]
-	base, known := a.triageAgent.codingAgentAPIBaseURLs[request.CodingAgent]
-	if !known {
+	spec, knownSpec := codingAgentVendorSpecs[request.CodingAgent]
+	base, knownBase := a.triageAgent.codingAgentAPIBaseURLs[request.CodingAgent]
+	if !knownSpec || !knownBase {
 		return triageagent.Event{Event: "failed", Reason: "MMHotline knows no models list for the coding agent " + request.CodingAgent + "."}
 	}
-	address, err := url.JoinPath(base, "v1", "models")
+	vendor := spec.vendor
+	address, err := url.JoinPath(base, spec.modelsPath...)
 	if err != nil {
 		return triageagent.Event{Event: "failed", Reason: "MMHotline could not make the address of " + vendor + "'s models list."}
 	}
@@ -64,12 +131,7 @@ func (a *App) checkAPIKeyWithModelsList(ctx context.Context, request triageagent
 	if err != nil {
 		return triageagent.Event{Event: "failed", Reason: "MMHotline could not ask " + vendor + "'s models list at " + address + "."}
 	}
-	if request.CodingAgent == "claude_code" {
-		ask.Header.Set("x-api-key", request.Credential)
-		ask.Header.Set("anthropic-version", anthropicAPIVersion)
-	} else {
-		ask.Header.Set("Authorization", "Bearer "+request.Credential)
-	}
+	spec.setAuthHeader(ask, request.Credential)
 	// A redirect is answered, never followed: following one would send the
 	// key's header to whatever address the answer names.
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

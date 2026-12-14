@@ -856,34 +856,34 @@ type systemSummaryPendingApproval struct {
 }
 
 type systemSummaryDBData struct {
-	TeamName                string
-	TimeZone                *time.Location
-	PeriodDays              int
-	PeriodStart, PeriodEnd  time.Time
-	Checks                  []SystemSummaryCheck
-	SOSCount                int
-	SOSHighlights           []systemSummaryIncidentHighlight
-	OpenSOSCount            int
-	OpenSOSItems            []systemSummaryIncidentHighlight
-	WarningCount            int
-	TriageSessionsCount     int
-	TriageUsage             TriageAgentUsage
-	PlaybooksRan            int
-	PlaybooksFailed         int
-	TriageReportHighlights  []string
-	PendingApprovalsCount   int
-	PendingApprovals        []systemSummaryPendingApproval
-	AlertSourceIssuesCount  int
-	AlertSourceIssueLatest  string
-	SoftwareReviewsFinished int
-	SoftwareReviewsFailed   int
-	CredentialIssues        []string
-	OpenProposalsCount      int
-	OpenProposals           []AgentProposal
-	CoveredSoftwareIDs      map[string]bool
-	CoveredFleetCheckIDs    map[string]bool
-	PeriodAutoUpdates       []CodingAgentAutoUpdate
-	LatestAppliedCodex      *CodingAgentAutoUpdate
+	TeamName                 string
+	TimeZone                 *time.Location
+	PeriodDays               int
+	PeriodStart, PeriodEnd   time.Time
+	Checks                   []SystemSummaryCheck
+	SOSCount                 int
+	SOSHighlights            []systemSummaryIncidentHighlight
+	OpenSOSCount             int
+	OpenSOSItems             []systemSummaryIncidentHighlight
+	WarningCount             int
+	TriageSessionsCount      int
+	TriageUsage              TriageAgentUsage
+	PlaybooksRan             int
+	PlaybooksFailed          int
+	TriageReportHighlights   []string
+	PendingApprovalsCount    int
+	PendingApprovals         []systemSummaryPendingApproval
+	AlertSourceIssuesCount   int
+	AlertSourceIssueLatest   string
+	SoftwareReviewsFinished  int
+	SoftwareReviewsFailed    int
+	CredentialIssues         []string
+	OpenProposalsCount       int
+	OpenProposals            []AgentProposal
+	CoveredSoftwareIDs       map[string]bool
+	CoveredFleetCheckIDs     map[string]bool
+	PeriodAutoUpdates        []CodingAgentAutoUpdate
+	LatestAppliedAutoUpdates map[string]*CodingAgentAutoUpdate
 }
 
 func systemSummaryPeriodStart(periodEnd time.Time, zone *time.Location, periodDays int) time.Time {
@@ -1084,7 +1084,7 @@ func readSystemSummaryDBData(ctx context.Context, tx *sql.Tx, periodEnd time.Tim
 	if data.PeriodAutoUpdates, err = periodCodingAgentAutoUpdates(ctx, tx, data.PeriodStart, data.PeriodEnd); err != nil {
 		return data, err
 	}
-	if data.LatestAppliedCodex, err = latestAppliedCodingAgentAutoUpdate(ctx, tx, autoUpdateProgramCodex); err != nil {
+	if data.LatestAppliedAutoUpdates, err = latestAppliedCodingAgentAutoUpdates(ctx, tx); err != nil {
 		return data, err
 	}
 	return data, nil
@@ -1325,7 +1325,7 @@ func renderSystemSummaryFacts(db systemSummaryDBData, ext systemSummaryExternalD
 		if db.CoveredSoftwareIDs[canonicalSoftwareFindingID(finding)] {
 			continue
 		}
-		if isCodexFindingSupersededByAutoUpdate(finding, db.LatestAppliedCodex) {
+		if isFindingSupersededByAnyAutoUpdate(finding, db.LatestAppliedAutoUpdates) {
 			continue
 		}
 		waiting = append(waiting, waitingItem{
@@ -1460,11 +1460,12 @@ func renderSystemSummaryFacts(db systemSummaryDBData, ext systemSummaryExternalD
 		full = append(full, fmt.Sprintf("- Software reviews: %d finished, %d failed", db.SoftwareReviewsFinished, db.SoftwareReviewsFailed))
 	}
 	for _, upd := range db.PeriodAutoUpdates {
+		title := autoUpdateProgramTitle(upd.Program)
 		switch upd.Status {
 		case autoUpdateStatusApplied:
-			full = append(full, fmt.Sprintf("- Auto-updated Codex from %s to %s; smoke check passed", upd.FromVersion, upd.ToVersion))
+			full = append(full, fmt.Sprintf("- Auto-updated %s from %s to %s; smoke check passed", title, upd.FromVersion, upd.ToVersion))
 		case autoUpdateStatusRolledBack:
-			full = append(full, fmt.Sprintf("- Rolled back automatic Codex update from %s to %s (%s)", upd.ToVersion, upd.FromVersion, truncateRunes(upd.ErrorMessage, 200)))
+			full = append(full, fmt.Sprintf("- Rolled back automatic %s update from %s to %s (%s)", title, upd.ToVersion, upd.FromVersion, truncateRunes(upd.ErrorMessage, 200)))
 		}
 	}
 	if db.AlertSourceIssuesCount > 0 {

@@ -48,7 +48,7 @@ func installFakeModelsLists(t *testing.T, a *App) (*fakeModelsLists, string) {
 		w.Write([]byte(`{"error":{"message":"Incorrect API key provided: sk-ab***yz"}}`))
 	}))
 	t.Cleanup(server.Close)
-	a.triageAgent.codingAgentAPIBaseURLs = map[string]string{"claude_code": server.URL + "/anthropic", "codex": server.URL + "/openai"}
+	a.triageAgent.codingAgentAPIBaseURLs = codingAgentAPIBaseURLs(server.URL)
 	return fake, server.URL
 }
 
@@ -221,5 +221,63 @@ func TestAnAPIKeySignInCheckFollowsNoRedirect(t *testing.T) {
 	defer elsewhere.Unlock()
 	if reached {
 		t.Fatal("the check followed the redirect and sent the key elsewhere")
+	}
+}
+
+func TestGeminiAPIKeySignInCheckUsesV1BetaAndXGoogHeader(t *testing.T) {
+	t.Parallel()
+	r := newTriageSessionRig(t, false)
+	fake, serverURL := installFakeModelsLists(t, r.a)
+	const credential = "AIza-secret-gemini-key"
+	event := r.a.checkAPIKeyWithModelsList(context.Background(), triageagent.Request{
+		CodingAgent: "gemini", CredentialType: "api_key", Credential: credential,
+	})
+	if event.Event != "finished" || !strings.Contains(event.Answer, "Google's models list") {
+		t.Fatalf("200 check: %+v", event)
+	}
+	asked := fake.asked()
+	if len(asked) != 1 {
+		t.Fatalf("asked %d times, want 1", len(asked))
+	}
+	req := asked[0]
+	if req.URL.Path != "/gemini/v1beta/models" || req.Header.Get("X-Goog-Api-Key") != credential || req.Header.Get("Authorization") != "" {
+		t.Fatalf("unexpected request: path=%q x-goog-api-key=%q auth=%q", req.URL.Path, req.Header.Get("X-Goog-Api-Key"), req.Header.Get("Authorization"))
+	}
+	fake.answer(http.StatusUnauthorized)
+	failed := r.a.checkAPIKeyWithModelsList(context.Background(), triageagent.Request{
+		CodingAgent: "gemini", CredentialType: "api_key", Credential: credential,
+	})
+	want := "Google's models list at " + serverURL + "/gemini/v1beta/models answered 401 Unauthorized: the API key is wrong, or was deleted or disabled."
+	if failed.Event != "failed" || failed.Reason != want {
+		t.Fatalf("401 check: %+v, want %q", failed, want)
+	}
+}
+
+func TestGrokAPIKeySignInCheckUsesV1AndBearerHeader(t *testing.T) {
+	t.Parallel()
+	r := newTriageSessionRig(t, false)
+	fake, serverURL := installFakeModelsLists(t, r.a)
+	const credential = "xai-secret-grok-key"
+	event := r.a.checkAPIKeyWithModelsList(context.Background(), triageagent.Request{
+		CodingAgent: "grok", CredentialType: "api_key", Credential: credential,
+	})
+	if event.Event != "finished" || !strings.Contains(event.Answer, "xAI's models list") {
+		t.Fatalf("200 check: %+v", event)
+	}
+	asked := fake.asked()
+	if len(asked) != 1 {
+		t.Fatalf("asked %d times, want 1", len(asked))
+	}
+	req := asked[0]
+	if req.URL.Path != "/xai/v1/models" || req.Header.Get("Authorization") != "Bearer "+credential {
+		t.Fatalf("unexpected request: path=%q auth=%q", req.URL.Path, req.Header.Get("Authorization"))
+	}
+	fake.answer(http.StatusUnauthorized)
+	failed := r.a.checkAPIKeyWithModelsList(context.Background(), triageagent.Request{
+		CodingAgent: "grok", CredentialType: "api_key", Credential: credential,
+	})
+	want := "xAI's models list at " + serverURL + "/xai/v1/models answered 401 Unauthorized: the API key is wrong, or was deleted or disabled."
+	if failed.Event != "failed" || failed.Reason != want {
+		t.Fatalf("401 check: %+v, want %q", failed, want)
 	}
 }

@@ -3,7 +3,9 @@ package triageagent
 import (
 	"bufio"
 	"encoding/json"
+	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -22,6 +24,15 @@ func TestAgentFixtures(t *testing.T) {
 			{"command", `/usr/bin/bash -lc "curl -sS -m 10 -o /dev/null -w '%{http_code}' https://github.com"`},
 			{"message", "200 ; curl: (56) CONNECT tunnel failed, response 403 — 000"},
 		}, Usage{InputTokens: 26658, CachedInputTokens: 13207, OutputTokens: 145}},
+		{"gemini-stream.jsonl", "d65f8101-816c-4275-b568-03142faa825c", "All good.\n", []Step{
+			{"command", "echo hello-from-gemini"},
+			{"message", "All good."},
+		}, Usage{InputTokens: 12001 + 7570, CachedInputTokens: 7570, OutputTokens: 403}},
+		{"grok-stream.jsonl", "01a27647-513f-7792-9843-112c208e811e", "OK.", []Step{
+			{"message", "I'll run that command now."},
+			{"command", "echo hi-grok"},
+			{"message", "OK."},
+		}, Usage{InputTokens: 15950 + 15616, CachedInputTokens: 15616, OutputTokens: 90}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			file, err := os.Open("testdata/" + test.name)
@@ -30,8 +41,13 @@ func TestAgentFixtures(t *testing.T) {
 			}
 			defer file.Close()
 			var agent codingAgent = codex{}
-			if strings.HasPrefix(test.name, "claude") {
+			switch {
+			case strings.HasPrefix(test.name, "claude"):
 				agent = claudeCode{}
+			case strings.HasPrefix(test.name, "gemini"):
+				agent = gemini{}
+			case strings.HasPrefix(test.name, "grok"):
+				agent = grok{}
 			}
 			stream := &agentStream{}
 			var steps []Step
@@ -73,6 +89,15 @@ func TestAgentFixtures(t *testing.T) {
 				}
 				usage.CostInUSDollars = nil
 			}
+			if strings.HasPrefix(test.name, "grok") {
+				if usage.CostInUSDollars == nil || *usage.CostInUSDollars != 0.040248 {
+					t.Fatalf("cost: %v", usage.CostInUSDollars)
+				}
+				if !stream.final.CodingAgentUsageIsPerRun {
+					t.Fatalf("expected grok to set CodingAgentUsageIsPerRun")
+				}
+				usage.CostInUSDollars = nil
+			}
 			if !reflect.DeepEqual(usage, test.usage) {
 				t.Fatalf("usage: %+v", usage)
 			}
@@ -88,6 +113,8 @@ func TestAgentFailures(t *testing.T) {
 		{claudeCode{}, `{"type":"result","subtype":"error_during_execution","is_error":true,"result":"permission refused"}`},
 		{claudeCode{}, `{"type":"result","subtype":"success","is_error":true,"result":"permission refused"}`},
 		{codex{}, `{"type":"turn.failed","error":{"message":"permission refused"}}`},
+		{gemini{}, `{"event":"result","result":{"conversation_id":"c1","status":"ERROR","error":"permission refused"}}`},
+		{grok{}, `{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["permission refused"]}`},
 	} {
 		stream := &agentStream{}
 		_, err := test.agent.readLine([]byte(test.line), stream)
@@ -148,9 +175,15 @@ printf '%s\n' '{"type":"error","message":"stream disconnected before completion"
 
 func TestCheckSetup(t *testing.T) {
 	for _, test := range []struct{ agent, kind, credential, want string }{
-		{"unknown", "api_key", "key", "claude_code, codex"},
+		{"unknown", "api_key", "key", "claude_code, codex, gemini, grok"},
 		{"claude_code", "unknown", "key", "api_key, subscription_token"},
 		{"codex", "unknown", "key", "valid values: api_key, access_token, chatgpt_sign_in"},
+		{"gemini", "unknown", "key", "valid values: api_key"},
+		{"gemini", "api_key", "AIza-test-key", ""},
+		{"gemini", "api_key", "", "requires a credential"},
+		{"grok", "unknown", "key", "valid values: api_key"},
+		{"grok", "api_key", "xai-test-key", ""},
+		{"grok", "api_key", "", "requires a credential"},
 		{"codex", "subscription_sign_in", "", "valid values: api_key, access_token, chatgpt_sign_in"},
 		{"claude_code", "api_key", "", "requires a credential"},
 		{"claude_code", "subscription_token", "", "requires a credential"},
@@ -183,6 +216,8 @@ func TestCodingAgentsAndServiceHosts(t *testing.T) {
 	want := []CodingAgentInfo{
 		{"claude_code", "Claude Code", []CredentialTypeInfo{{"api_key", "API key"}, {"subscription_token", "Subscription token"}}},
 		{"codex", "Codex", []CredentialTypeInfo{{"api_key", "API key"}, {"access_token", "Codex access token"}, {"chatgpt_sign_in", "ChatGPT sign-in"}}},
+		{"gemini", "Gemini (Antigravity CLI, agy)", []CredentialTypeInfo{{"api_key", "API key"}}},
+		{"grok", "Grok", []CredentialTypeInfo{{"api_key", "API key"}}},
 	}
 	if !reflect.DeepEqual(CodingAgents(), want) {
 		t.Fatalf("agents: %+v", CodingAgents())
@@ -198,7 +233,9 @@ func TestCodingAgentsAndServiceHosts(t *testing.T) {
 		// checks its token at OpenAI's sign-in service, never at OpenAI's API.
 		{"codex", "access_token", []string{"auth.openai.com", "chatgpt.com"}},
 		{"codex", "chatgpt_sign_in", []string{"auth.openai.com", "chatgpt.com"}},
-		{"unknown", "api_key", nil}, {"codex", "unknown", nil},
+		{"gemini", "api_key", []string{"generativelanguage.googleapis.com"}},
+		{"grok", "api_key", []string{"api.x.ai"}},
+		{"unknown", "api_key", nil}, {"codex", "unknown", nil}, {"gemini", "unknown", nil}, {"grok", "unknown", nil},
 	} {
 		var hosts []string
 		for _, host := range ServiceHosts(test.agent, test.kind) {
@@ -246,5 +283,117 @@ func TestStreamStepsAndUnknownEvents(t *testing.T) {
 	events, err = (codex{}).readLine([]byte(`{"type":"item.started","item":{"id":"think","type":"reasoning","text":"private"}}`), stream)
 	if err != nil || len(events) != 0 || len(stream.activeSteps) != 0 {
 		t.Fatalf("reasoning: %v %v", events, err)
+	}
+}
+
+func TestGeminiAndGrokInputHomeAndCleanup(t *testing.T) {
+	// Gemini sends the prompt over stdin as stream-json NDJSON (not argv).
+	runTemp := t.TempDir()
+	extra, stdin, err := (gemini{}).prepareInput(Request{Prompt: "Check disk space"}, runTemp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(extra) != 0 {
+		t.Fatalf("gemini extraArgs = %v, want empty", extra)
+	}
+	stdinBytes, err := io.ReadAll(stdin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Event   string `json:"event"`
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(stdinBytes, &payload); err != nil {
+		t.Fatalf("gemini stdin JSON: %v (%q)", err, string(stdinBytes))
+	}
+	if payload.Event != "user" || payload.Message.Content != "Check disk space" {
+		t.Fatalf("gemini stdin payload = %+v", payload)
+	}
+
+	// Grok writes the prompt to a private file inside runTempDir and passes --prompt-file.
+	grokExtra, grokStdin, err := (grok{}).prepareInput(Request{Prompt: "Check app002\nsecret-free"}, runTemp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if grokStdin != nil {
+		t.Fatalf("grok stdin = %v, want nil", grokStdin)
+	}
+	if len(grokExtra) != 2 || grokExtra[0] != "--prompt-file" || !strings.HasPrefix(grokExtra[1], runTemp) {
+		t.Fatalf("grok extraArgs = %v", grokExtra)
+	}
+	for _, arg := range grokExtra {
+		if strings.Contains(arg, "Check app002") {
+			t.Fatalf("prompt leaked into argv: %v", grokExtra)
+		}
+	}
+	promptData, err := os.ReadFile(grokExtra[1])
+	if err != nil || string(promptData) != "Check app002\nsecret-free" {
+		t.Fatalf("grok prompt file = %q, err=%v", string(promptData), err)
+	}
+
+	// Grok prepareHome writes config.toml disabling auto-update, telemetry, and feedback.
+	home := t.TempDir()
+	if err := (grok{}).prepareHome(home); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := os.ReadFile(filepath.Join(home, ".grok", "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"auto_update = false", "telemetry = false", "feedback = false"} {
+		if !strings.Contains(string(cfg), want) {
+			t.Fatalf("grok config.toml lacks %q:\n%s", want, string(cfg))
+		}
+	}
+
+	// clearAgentHome preserves Gemini conversations and Grok sessions, and wipes
+	// settings, hooks, and config files between runs.
+	mustWrite := func(rel string) {
+		t.Helper()
+		full := filepath.Join(home, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kept := []string{
+		".gemini/antigravity-cli/conversations/conv1.json",
+		".grok/sessions/sess1.json",
+	}
+	wiped := []string{
+		".gemini/antigravity-cli/settings.json",
+		".gemini/antigravity-cli/hooks/evil.sh",
+		".grok/config.toml",
+		".grok/hooks/evil.sh",
+	}
+	for _, p := range append(append([]string{}, kept...), wiped...) {
+		mustWrite(p)
+	}
+	if err := clearAgentHome(home); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range kept {
+		if _, err := os.Stat(filepath.Join(home, p)); err != nil {
+			t.Errorf("clearAgentHome removed kept session file %s: %v", p, err)
+		}
+	}
+	for _, p := range wiped {
+		if _, err := os.Stat(filepath.Join(home, p)); !os.IsNotExist(err) {
+			t.Errorf("clearAgentHome kept non-session file %s (err=%v)", p, err)
+		}
+	}
+
+	// Failed Grok result with usage forwards per-run usage so costs are not lost.
+	grokFailStream := &agentStream{}
+	if _, err := (grok{}).readLine([]byte(`{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["rate limited"],"total_cost_usd":0.004,"usage":{"input_tokens":200,"cache_read_input_tokens":50,"output_tokens":10}}`), grokFailStream); err != nil {
+		t.Fatal(err)
+	}
+	if grokFailStream.final == nil || grokFailStream.final.Event != "failed" || !grokFailStream.final.CodingAgentUsageIsPerRun || grokFailStream.final.CodingAgentSessionTotalUsage == nil || grokFailStream.final.CodingAgentSessionTotalUsage.InputTokens != 250 {
+		t.Fatalf("failed grok event = %+v", grokFailStream.final)
 	}
 }
