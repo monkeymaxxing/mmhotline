@@ -31,6 +31,8 @@ func (a *App) RunBackground(ctx context.Context, report func(error)) {
 	defer a.triageAgent.approvedPlaybookRuns.Wait()
 	// Approved 1-click proposals finish recording their result before close.
 	defer a.proposals.wg.Wait()
+	// Automatic coding-agent updates finish recording their state before close.
+	defer a.autoUpdates.wg.Wait()
 	for ctx.Err() == nil {
 		a.backgroundRound(ctx, report)
 		timer := time.NewTimer(time.Second)
@@ -143,6 +145,9 @@ func (a *App) teamBackgroundWork(ctx context.Context, report func(error)) bool {
 	}
 	if err := a.DriveApprovedProposals(ctx); err != nil {
 		fail(fmt.Errorf("apply approved proposals: %w", err))
+	}
+	if err := a.DriveCodingAgentAutoUpdate(ctx); err != nil {
+		fail(fmt.Errorf("drive automatic coding agent updates: %w", err))
 	}
 	if err := a.WatchAlertSourceCheckIns(ctx); err != nil {
 		fail(fmt.Errorf("watch check-ins: %w", err))

@@ -523,6 +523,7 @@ triage agent's setup.
 | `triage_agent.send_a_message_when_the_agent_starts_looking` | Optional; left out means `false` | `true` or `false`. `true` sends the person on call a quiet info message, "The AI triage agent is looking into: …", when a triage session starts. The default is `false`: the message is an ordinary info alert, which Pushover delivers to the phone, so it reached people before the agent had looked, and the dashboard and the session's page already show the agent at work. To turn it on, tell the coding agent: "Set triage_agent.send_a_message_when_the_agent_starts_looking to true in MMHotline's settings file and apply MMHotline's settings." |
 | `triage_agent.most_runs_in_24_hours` | Optional; left out means 50 | A whole number of runs, 1 or more, or `no_limit`: the most runs MMHotline starts by itself in a rolling 24 hours, for alerts, scheduled software reviews, and commit reviews. The limit stops only agent runs, never alerts: past it, new alerts go straight to people. The default of 50 stops a check that fails over and over within hours, which would otherwise run the agent hundreds of times a day, and still covers a long real incident. `no_limit` never stops a run. To change it, tell the coding agent: "Set triage_agent.most_runs_in_24_hours in MMHotline's settings file to 100, or to no_limit, and apply MMHotline's settings." What counts and what people hear: [the run limit](../changing-mmhotline/design/triage-agent.md#the-run-limit). |
 | `triage_agent.sos_waits_for_a_server_replacement_minutes` | Yes | 0 to 60 minutes a waiting SOS keeps waiting after the agent starts replacing a server, counted from the replacement's start. 0 turns the longer wait off. MMHotline sends one warn alert as the replacement starts. |
+| `triage_agent.auto_update_coding_agent` | Optional; left out turns auto-updates off | Optional mapping that automatically updates pinned coding-agent harnesses (such as `codex` under `vars.stack_software.codex` in `mmx_project_settings.yml`) through `playbooks/update_coding_agent.yml`, verified by a real sandboxed binary smoke check with automatic rollback on failure. Keys: `every_days` (1 to 365, optional, default `7`), `min_release_age_hours` (0 to 720, optional, default `72`), and `limit_nodes` (optional comma-separated server names). Accepted as a harmless no-op when `coding_agent` is `claude_code` (which updates through apt). |
 
 How `warn_waits_for_the_agent_minutes` works, the same for every warning,
 whether it starts a session or joins one:
@@ -579,6 +580,9 @@ What `settings check` says when a value is wrong, each after its key path:
 | `send_a_message_when_the_agent_starts_looking` | `must be true or false` |
 | `most_runs_in_24_hours` | `must be a whole number of runs, 1 or more, or no_limit` (also for `0`: a team that wants no agent leaves out the `triage_agent` section) |
 | `sos_waits_for_a_server_replacement_minutes` | `must be a whole number of minutes from 0 to 60: 0 turns the longer wait off, and an MMX run longer than its one-hour limit cannot finish a replacement` |
+| `auto_update_coding_agent.every_days` | `must be a whole number of days from 1 to 365` |
+| `auto_update_coding_agent.min_release_age_hours` | `must be a whole number of hours from 0 to 720` |
+| `auto_update_coding_agent.limit_nodes` | `must be a valid comma-separated list of server names (such as util01)` |
 
 Notes that `settings check` and `settings apply` print, which never fail
 the check:
@@ -586,6 +590,8 @@ the check:
 - Under `triage_agent.software_review_interval_hours`:
   `Scheduled software review: off. The triage agent wakes only for alerts; sudo mmhotline triage-agent run-software-review still runs one review, such as to learn what one costs.`,
   or `Scheduled software review: every 24 hours, with the team's task in ...`.
+- Under `triage_agent.auto_update_coding_agent` when `coding_agent` is `claude_code`:
+  `Claude Code updates through Anthropic's apt repository, so MMHotline's automatic coding agent updater is a no-op while triage_agent.coding_agent is claude_code.`
 
 The keys apply as these parts: `commit_signing_public_key`, with the
 trusted keys of [systems_repository_commits](#systems_repository_commits);

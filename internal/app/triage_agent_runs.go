@@ -53,6 +53,10 @@ type triageAgentRuntime struct {
 	// approvedPlaybookRuns are the approved playbook runs going beside the
 	// background loop, which waits for them before the stores close.
 	approvedPlaybookRuns sync.WaitGroup
+	// installingCodingAgent is set while an automatic coding-agent update or
+	// rollback is unpacking/swapping the coding agent binary on disk, blocking
+	// new triage or review runs until the install step finishes.
+	installingCodingAgent bool
 	// stopping ends when MMHotline stops: with the context serve gives
 	// InitializeTriageAgent, which a signal ends first, or at
 	// CloseTriageAgent. A run's start and the saving of a finished run's
@@ -116,15 +120,15 @@ func signInCheckPurpose(purpose string) bool {
 }
 
 // testRunPurpose tells the runs that ask for the test sentence: the setup
-// tests, and the sign-in checks, which run the setup's own test prompt.
+// tests, the sign-in checks, and the post-update binary smoke check.
 func testRunPurpose(purpose string) bool {
-	return purpose == "setup_test" || purpose == "review_agent_setup_test" || signInCheckPurpose(purpose)
+	return purpose == "setup_test" || purpose == "review_agent_setup_test" || purpose == "auto_update_smoke_check" || signInCheckPurpose(purpose)
 }
 
 // givesWayToTriageSessions tells the runs that MMHotline starts by itself
 // and stops for a triage session: incidents come first.
 func givesWayToTriageSessions(purpose string) bool {
-	return purpose == "software_review" || purpose == "commit_review" || purpose == "weekly_report" || purpose == "proposal_prep" || signInCheckPurpose(purpose)
+	return purpose == "software_review" || purpose == "commit_review" || purpose == "weekly_report" || purpose == "proposal_prep" || purpose == "auto_update_smoke_check" || signInCheckPurpose(purpose)
 }
 
 // inSystemsRepository tells the triage agent's runs that work on the team's
@@ -309,7 +313,10 @@ func (a *App) InitializeTriageAgent(ctx context.Context, runSocketPath, reviewRu
 		if err = failApprovedPlaybookRunsCutByRestart(ctx, tx, a.Now().UTC()); err != nil {
 			return err
 		}
-		return failApplyingProposalsCutByRestart(ctx, tx, a.Now().UTC())
+		if err = failApplyingProposalsCutByRestart(ctx, tx, a.Now().UTC()); err != nil {
+			return err
+		}
+		return failCheckingAutoUpdatesCutByRestart(ctx, tx, a.Now().UTC())
 	}); err != nil {
 		return err
 	}
@@ -376,7 +383,33 @@ func (a *App) oneTriageRunIsFree() bool {
 	runtime := &a.triageAgent
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
-	return runtime.runSocketPath != "" && runtime.proxySocketPath != "" && runtime.activeRun == nil && !runtime.backgroundRunStarting && !runtime.triageSessionWaitsForTheRun && !a.lockOut.lockedOutAtTheLastLook()
+	return runtime.runSocketPath != "" && runtime.proxySocketPath != "" && runtime.activeRun == nil && !runtime.backgroundRunStarting && !runtime.triageSessionWaitsForTheRun && !runtime.installingCodingAgent && !a.lockOut.lockedOutAtTheLastLook()
+}
+
+// reserveCodingAgentInstall atomically blocks new triage and review runs while
+// MMHotline swaps the coding-agent binary on disk (install or rollback),
+// succeeding only when no run is active in either sandbox.
+func (a *App) reserveCodingAgentInstall() bool {
+	runtime := &a.triageAgent
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	if runtime.activeRun != nil || runtime.activeReview != nil || runtime.installingCodingAgent {
+		return false
+	}
+	runtime.installingCodingAgent = true
+	return true
+}
+
+// releaseCodingAgentInstall clears the coding-agent install reservation and
+// nudges the background loop so any waiting triage session starts promptly.
+func (a *App) releaseCodingAgentInstall() {
+	runtime := &a.triageAgent
+	runtime.mu.Lock()
+	runtime.installingCodingAgent = false
+	runtime.mu.Unlock()
+	if a.teamDeadline != nil {
+		a.teamDeadline.changed()
+	}
 }
 
 // startBesideTheLoop runs start, which starts a run of the background loop,
@@ -439,6 +472,10 @@ func (a *App) startTriageAgentRun(ctx context.Context, purpose, startedBy string
 		runtime.mu.Unlock()
 		return nil, fmt.Errorf("%w: %s", ErrInvalid, TriageAgentSandboxNotInstalled)
 	}
+	if runtime.installingCodingAgent {
+		runtime.mu.Unlock()
+		return nil, fmt.Errorf("%w: MMHotline is updating the coding agent.", ErrConflict)
+	}
 	place, busy := &runtime.activeRun, "A triage agent run is already active."
 	if purpose == "playbook_review" {
 		place, busy = &runtime.activeReview, "A review agent run is already active."
@@ -452,8 +489,9 @@ func (a *App) startTriageAgentRun(ctx context.Context, purpose, startedBy string
 	// earlier, misled run left in the agent's home may reach it. A weekly
 	// report summarizes potentially untrusted alert/finding text, so it runs in
 	// the isolated review sandbox with no access to the triage agent's home,
-	// SSH key, or request relay.
-	request.NewEmptyHome = purpose == "commit_review" || purpose == "weekly_report"
+	// SSH key, or request relay. An auto-update smoke check uses an empty home
+	// so stale session state cannot interfere with binary verification.
+	request.NewEmptyHome = purpose == "commit_review" || purpose == "weekly_report" || purpose == "auto_update_smoke_check"
 	socket := runtime.runSocketPath
 	if reviewAgentPurpose(purpose) || purpose == "weekly_report" {
 		request.AgentRole = triageagent.ReviewAgentRole
@@ -549,6 +587,8 @@ func (a *App) startTriageAgentRun(ctx context.Context, purpose, startedBy string
 		test := "setup test"
 		if signInCheckPurpose(purpose) {
 			test = "sign-in check"
+		} else if purpose == "auto_update_smoke_check" {
+			test = "coding agent update smoke check"
 		}
 		run.timeLimit = time.AfterFunc(triageAgentSetupTestTimeLimit, func() {
 			a.finishTriageAgentRun(run, triageagent.Event{Event: "failed", Reason: fmt.Sprintf("The %s did not finish within %s.", test, triageAgentSetupTestTimeLimit)})
@@ -819,10 +859,10 @@ func (a *App) finishTriageAgentRun(run *triageAgentActiveRun, event triageagent.
 	case cutForALockOut && event.Event != "finished":
 		// A result that came first stands; the run is not resumed.
 		event.Event, event.Reason = "failed", everyoneLockedOutCannotRun
-		// The cut shows nothing about the agent's sign-in, so a sign-in
-		// check ends as stopped: the sign-in's health stays as it was, no
-		// warning goes out, and the check stays due for after the lock-out.
-		if signInCheckPurpose(run.purpose) {
+		// The cut shows nothing about the agent's sign-in or binary health, so
+		// a sign-in check or auto-update smoke check ends as stopped: no false
+		// failure or rollback happens, and the check retries after lock-out.
+		if signInCheckPurpose(run.purpose) || run.purpose == "auto_update_smoke_check" {
 			event.Event = "stopped"
 		}
 	case closedForShutdown && event.Event == "failed":
@@ -840,6 +880,8 @@ func (a *App) finishTriageAgentRun(run *triageAgentActiveRun, event triageagent.
 			event.Reason = systemSummaryStoppedForTriageSession
 		} else if run.purpose == "proposal_prep" {
 			event.Reason = proposalPrepStoppedForTriageSession
+		} else if run.purpose == "auto_update_smoke_check" {
+			event.Reason = autoUpdateSmokeCheckStoppedForTriageSession
 		}
 		if run.purpose == "commit_review" {
 			event.Reason = commitReviewStoppedForTriageSession
@@ -891,9 +933,14 @@ func (a *App) finishTriageAgentRun(run *triageAgentActiveRun, event triageagent.
 			}
 		}
 		// Before a passing setup test replaces the setup, whose row records
-		// whether administrators heard that the sign-in fails.
-		if err = a.recordSignInOutcome(context.Background(), tx, run, event, cause, time.Unix(now, 0).UTC()); err != nil {
-			return err
+		// whether administrators heard that the sign-in fails. Auto-update
+		// smoke checks own their own outcome notifications in a separate
+		// transaction so a broken binary never fires a duplicate sign-in alert
+		// or couples run persistence to the delivery queue.
+		if run.purpose != "auto_update_smoke_check" {
+			if err = a.recordSignInOutcome(context.Background(), tx, run, event, cause, time.Unix(now, 0).UTC()); err != nil {
+				return err
+			}
 		}
 		run.signInMu.Lock()
 		chatGPTSignIn := run.chatGPTSignIn
@@ -998,4 +1045,5 @@ func (a *App) CloseTriageAgent() {
 	}
 	a.systemSummaries.wg.Wait()
 	a.proposals.wg.Wait()
+	a.autoUpdates.wg.Wait()
 }

@@ -89,10 +89,13 @@ type App struct {
 	reviewWebhookHTTPClient func(timeout time.Duration) *http.Client
 	systemSummaries         systemSummaryRuntime
 	proposals               proposalRuntime
+	autoUpdates             codingAgentAutoUpdateRuntime
 	// proposalHTTPClient and proposalMMXValidate are test hooks for proposal
 	// artifact downloads and mmx validate checks.
 	proposalHTTPClient  func(initialURL string) *http.Client
 	proposalMMXValidate func(ctx context.Context, dir string) error
+	// autoUpdateHTTPClient overrides the GitHub Releases API client in tests.
+	autoUpdateHTTPClient func() *http.Client
 }
 
 func New(store *Store) *App {
@@ -270,6 +273,8 @@ var databaseFormatUpgrades = []func(*sql.Tx) error{
 	upgradeWeeklyReportsForTriageAgent,
 	// Format 10: verified 1-click agent proposals (adds 'proposal_prep' purpose, 'propose_change' request kind, and agent_proposals table).
 	upgradeForAgentProposals,
+	// Format 11: automatic coding-agent harness updates (adds 'auto_update_smoke_check' purpose and coding_agent_auto_updates table).
+	upgradeForCodingAgentAutoUpdate,
 }
 
 // currentDatabaseFormat is the format Setup creates and Open upgrades to.

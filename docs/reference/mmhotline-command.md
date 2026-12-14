@@ -419,16 +419,17 @@ before the schedule that names them:
 18. `triage_agent.most_runs_in_24_hours`
 19. `triage_agent.sos_waits_for_a_server_replacement_minutes`
 20. `triage_agent.software_review_interval_hours`
-21. `mmhotline_down_alarm.wake_the_person_on_call_after_minutes_without_a_check_in, mmhotline_down_alarm.wake_the_backup_after_minutes_without_a_check_in`
-22. `system_summary`
-23. `review_agent, review_webhook`
-24. `sending_services.pushover`
-25. `sending_services.twilio`
-26. `sending_services.telegram`
-27. `sending_services.slack`
-28. `sending_services.mail_server`
-29. `mmhotline_down_alarm`
-30. `status_page`
+21. `triage_agent.auto_update_coding_agent`
+22. `mmhotline_down_alarm.wake_the_person_on_call_after_minutes_without_a_check_in, mmhotline_down_alarm.wake_the_backup_after_minutes_without_a_check_in`
+23. `system_summary`
+24. `review_agent, review_webhook`
+25. `sending_services.pushover`
+26. `sending_services.twilio`
+27. `sending_services.telegram`
+28. `sending_services.slack`
+29. `sending_services.mail_server`
+30. `mmhotline_down_alarm`
+31. `status_page`
 
 Each line ends in one of these. Text output counts the parts that did
 not change on one last line, such as `12 parts unchanged.`, and prints a
@@ -1087,6 +1088,26 @@ uses it.
   sent at each alert severity.
 - **JSON:** the fields of `triage-agent show`, and `triage_agent_run_id`,
   the review's run ID.
+
+## mmhotline triage-agent run-auto-update
+
+Runs one automatic coding-agent update check (or reconciles an unfinished
+update) right away. Only applies when `triage_agent.coding_agent` is `codex`.
+
+```sh
+sudo mmhotline triage-agent run-auto-update
+```
+
+- **Flags:** the common flags.
+- **Synchronous:** waits up to 15 minutes for release discovery, archive
+  SHA-256 verification, `playbooks/update_coding_agent.yml`, the sandboxed
+  binary smoke check, and any automatic rollback if verification fails.
+- **Safe by default:** skips drafts, prereleases, major-version jumps,
+  releases inside `min_release_age_hours`, and versions that were previously
+  rolled back. Only touches `vars.stack_software.codex` in
+  `mmx_project_settings.yml` and runs `playbooks/update_coding_agent.yml`.
+- **JSON:** includes `coding_agent_auto_update` with the run's status,
+  versions, commit IDs, detail, and any error message, alongside `triage_agent`.
 
 ## mmhotline triage-agent usage
 

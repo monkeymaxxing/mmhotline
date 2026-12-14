@@ -38,6 +38,8 @@ type CommandResult struct {
 	SettingsFile     *SettingsFileView `json:"settings_file,omitempty"`
 	TriageAgent      *TriageAgentView  `json:"triage_agent,omitempty"`
 	TriageAgentRunID string            `json:"triage_agent_run_id,omitempty"`
+	// CodingAgentAutoUpdate is what triage-agent run-auto-update returns.
+	CodingAgentAutoUpdate *CodingAgentAutoUpdate `json:"coding_agent_auto_update,omitempty"`
 	// TriageAgentUsage is what triage-agent usage prints.
 	TriageAgentUsage   *TriageAgentUsage             `json:"triage_agent_usage,omitempty"`
 	ReviewAgent        *ReviewAgentView              `json:"review_agent,omitempty"`

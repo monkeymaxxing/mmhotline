@@ -129,6 +129,18 @@ type SettingsTriageAgent struct {
 	// SOSWaitsForAServerReplacementMinutes is how long an SOS waits after the
 	// triage agent starts replacing a server, 0 to 60; 0 turns it off.
 	SOSWaitsForAServerReplacementMinutes int `yaml:"sos_waits_for_a_server_replacement_minutes"`
+	// AutoUpdateCodingAgent turns on automatic weekly updates for pinned
+	// coding-agent harnesses such as Codex; leaving it out turns automatic
+	// updates off.
+	AutoUpdateCodingAgent *SettingsAutoUpdateCodingAgent `yaml:"auto_update_coding_agent" settings:"optional"`
+}
+
+// SettingsAutoUpdateCodingAgent configures automatic updates for pinned
+// coding-agent harnesses (such as Codex in vars.stack_software.codex).
+type SettingsAutoUpdateCodingAgent struct {
+	EveryDays          *int   `yaml:"every_days" settings:"optional"`
+	MinReleaseAgeHours *int   `yaml:"min_release_age_hours" settings:"optional"`
+	LimitNodes         string `yaml:"limit_nodes" settings:"optional"`
 }
 
 // SettingsListedHost is one extra site the triage agent may reach.

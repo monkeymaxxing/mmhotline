@@ -35,7 +35,22 @@ const triageAgentRunsTableColumnsFormat9 = ` id TEXT PRIMARY KEY, purpose TEXT N
  vendor_page_hosts_not_listed_because TEXT NOT NULL DEFAULT '',
  ` + runEndCauseColumn
 
-const triageAgentRunsTableColumns = ` id TEXT PRIMARY KEY, purpose TEXT NOT NULL CHECK(purpose IN ('setup_test','sign_in_check','triage_session','software_review','commit_review','review_agent_setup_test','review_agent_sign_in_check','playbook_review','weekly_report','proposal_prep')),
+const triageAgentRunsTableColumnsFormat10 = ` id TEXT PRIMARY KEY, purpose TEXT NOT NULL CHECK(purpose IN ('setup_test','sign_in_check','triage_session','software_review','commit_review','review_agent_setup_test','review_agent_sign_in_check','playbook_review','weekly_report','proposal_prep')),
+ coding_agent TEXT NOT NULL, credential_type TEXT NOT NULL, coding_agent_session_id TEXT NOT NULL DEFAULT '',
+ state TEXT NOT NULL CHECK(state IN ('running','finished','stopped','failed')),
+ started_at INTEGER NOT NULL, started_by TEXT NOT NULL, ended_at INTEGER NOT NULL DEFAULT 0,
+ answer TEXT NOT NULL DEFAULT '', failure_reason TEXT NOT NULL DEFAULT '', cost_in_us_dollars REAL,
+ input_tokens INTEGER NOT NULL DEFAULT 0, cached_input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+ coding_agent_session_total_cost_in_us_dollars REAL,
+ coding_agent_session_total_input_tokens INTEGER NOT NULL DEFAULT 0,
+ coding_agent_session_total_cached_input_tokens INTEGER NOT NULL DEFAULT 0,
+ coding_agent_session_total_output_tokens INTEGER NOT NULL DEFAULT 0,
+ triage_session_id TEXT NOT NULL DEFAULT '',
+ inventory_servers_not_listed_because TEXT NOT NULL DEFAULT '',
+ vendor_page_hosts_not_listed_because TEXT NOT NULL DEFAULT '',
+ ` + runEndCauseColumn
+
+const triageAgentRunsTableColumns = ` id TEXT PRIMARY KEY, purpose TEXT NOT NULL CHECK(purpose IN ('setup_test','sign_in_check','triage_session','software_review','commit_review','review_agent_setup_test','review_agent_sign_in_check','playbook_review','weekly_report','proposal_prep','auto_update_smoke_check')),
  coding_agent TEXT NOT NULL, credential_type TEXT NOT NULL, coding_agent_session_id TEXT NOT NULL DEFAULT '',
  state TEXT NOT NULL CHECK(state IN ('running','finished','stopped','failed')),
  started_at INTEGER NOT NULL, started_by TEXT NOT NULL, ended_at INTEGER NOT NULL DEFAULT 0,
@@ -867,6 +882,8 @@ type systemSummaryDBData struct {
 	OpenProposals           []AgentProposal
 	CoveredSoftwareIDs      map[string]bool
 	CoveredFleetCheckIDs    map[string]bool
+	PeriodAutoUpdates       []CodingAgentAutoUpdate
+	LatestAppliedCodex      *CodingAgentAutoUpdate
 }
 
 func systemSummaryPeriodStart(periodEnd time.Time, zone *time.Location, periodDays int) time.Time {
@@ -1062,6 +1079,12 @@ func readSystemSummaryDBData(ctx context.Context, tx *sql.Tx, periodEnd time.Tim
 		}
 	}
 	if err = errors.Join(coveredRows.Err(), coveredRows.Close()); err != nil {
+		return data, err
+	}
+	if data.PeriodAutoUpdates, err = periodCodingAgentAutoUpdates(ctx, tx, data.PeriodStart, data.PeriodEnd); err != nil {
+		return data, err
+	}
+	if data.LatestAppliedCodex, err = latestAppliedCodingAgentAutoUpdate(ctx, tx, autoUpdateProgramCodex); err != nil {
 		return data, err
 	}
 	return data, nil
@@ -1302,6 +1325,9 @@ func renderSystemSummaryFacts(db systemSummaryDBData, ext systemSummaryExternalD
 		if db.CoveredSoftwareIDs[canonicalSoftwareFindingID(finding)] {
 			continue
 		}
+		if isCodexFindingSupersededByAutoUpdate(finding, db.LatestAppliedCodex) {
+			continue
+		}
 		waiting = append(waiting, waitingItem{
 			Summary:  "Software finding: " + finding,
 			NextStep: "Ask your laptop coding agent to review triage_agent_notes/open_software_findings.md in your systems repository (update, keep, or clear this finding).",
@@ -1432,6 +1458,14 @@ func renderSystemSummaryFacts(db systemSummaryDBData, ext systemSummaryExternalD
 	}
 	if db.SoftwareReviewsFinished > 0 || db.SoftwareReviewsFailed > 0 {
 		full = append(full, fmt.Sprintf("- Software reviews: %d finished, %d failed", db.SoftwareReviewsFinished, db.SoftwareReviewsFailed))
+	}
+	for _, upd := range db.PeriodAutoUpdates {
+		switch upd.Status {
+		case autoUpdateStatusApplied:
+			full = append(full, fmt.Sprintf("- Auto-updated Codex from %s to %s; smoke check passed", upd.FromVersion, upd.ToVersion))
+		case autoUpdateStatusRolledBack:
+			full = append(full, fmt.Sprintf("- Rolled back automatic Codex update from %s to %s (%s)", upd.ToVersion, upd.FromVersion, truncateRunes(upd.ErrorMessage, 200)))
+		}
 	}
 	if db.AlertSourceIssuesCount > 0 {
 		line := fmt.Sprintf("- Alert source notices: %d", db.AlertSourceIssuesCount)

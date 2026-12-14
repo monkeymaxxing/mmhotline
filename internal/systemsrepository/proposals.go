@@ -512,3 +512,137 @@ func CurrentTrustedCommit(ctx context.Context, directory string, trusted Trusted
 	})
 	return out, err
 }
+
+// ErrFileChangedOnOrigin reports that a target file on origin/<branch> changed
+// between when MMHotline read it and when it attempted to commit an update.
+var ErrFileChangedOnOrigin = errors.New("the file changed on origin before MMHotline committed its update")
+
+// CommitSingleFileToMain writes newContent to relPath in an isolated detached
+// worktree on top of trusted origin/<branch>, verifies relPath at origin still
+// matches expectedOld (when non-nil), runs validateCommitted, invokes
+// beforePush (e.g. to durably record commit-review approval before publishing),
+// pushes to origin, invokes afterPushBeforeCheckout, and advances MMHotline's
+// working tree through trusted history.
+func CommitSingleFileToMain(
+	ctx context.Context,
+	directory, relPath string,
+	expectedOld, newContent []byte,
+	commitMessage string,
+	trusted TrustedCommit,
+	mayPush MayPush,
+	validateCommitted func(ctx context.Context, dir, originCommit, candidateCommit string, changes []ProposalFileChange) error,
+	beforePush func(ctx context.Context, candidateCommit string) error,
+	afterPushBeforeCheckout func(ctx context.Context, pushedCommit string) error,
+) (string, error) {
+	if relPath == "" || filepath.IsAbs(relPath) || strings.HasPrefix(filepath.Clean(relPath), "..") {
+		return "", errors.New("invalid repository file path")
+	}
+	var pushedCommit string
+	err := withCopyLock(ctx, directory, CopyLockOptions{}, func() error {
+		if mayPush != nil {
+			if err := mayPush(); err != nil {
+				return err
+			}
+		}
+		branch, err := checkedOutBranch(ctx, directory)
+		if err != nil {
+			return err
+		}
+		originCommit, err := fetchOrigin(ctx, directory, branch)
+		if err != nil {
+			return err
+		}
+		trustedTip, err := trusted(ctx, originCommit)
+		if err != nil {
+			return err
+		}
+		if trustedTip != originCommit {
+			return errors.New("unreviewed commits wait on origin; review them first before committing")
+		}
+		if expectedOld != nil {
+			currentBytes, ok, err := FileContentAtCommit(ctx, directory, originCommit, relPath, 4<<20)
+			if err != nil {
+				return err
+			}
+			if !ok || !bytes.Equal(currentBytes, expectedOld) {
+				return ErrFileChangedOnOrigin
+			}
+		}
+
+		tmpWorktree, err := os.MkdirTemp("", "mmhotline-auto-update-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(tmpWorktree)
+		if _, err := runGit(ctx, directory, nil, "worktree", "add", "--detach", "--quiet", tmpWorktree, originCommit); err != nil {
+			return fmt.Errorf("prepare temporary worktree: %w", err)
+		}
+		defer func() {
+			_, _ = runGit(ctx, directory, nil, "worktree", "remove", "--force", tmpWorktree)
+		}()
+
+		targetPath := filepath.Join(tmpWorktree, filepath.FromSlash(relPath))
+		mode := os.FileMode(0o644)
+		if info, statErr := os.Stat(targetPath); statErr == nil {
+			mode = info.Mode().Perm()
+		}
+		if err := os.WriteFile(targetPath, newContent, mode); err != nil {
+			return fmt.Errorf("write %s: %w", relPath, err)
+		}
+		if _, err := runGit(ctx, tmpWorktree, nil, "add", "--", relPath); err != nil {
+			return fmt.Errorf("stage %s: %w", relPath, err)
+		}
+		stagedStatus, err := runGit(ctx, tmpWorktree, nil, "diff", "--cached", "--name-only")
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(stagedStatus) == "" {
+			return errors.New("no changes to commit on " + branch)
+		}
+		if _, err := runGit(ctx, tmpWorktree, mergeIdentity, "commit", "--no-gpg-sign", "-m", commitMessage); err != nil {
+			return fmt.Errorf("commit %s: %w", relPath, err)
+		}
+		candidateCommit, err := commitID(ctx, tmpWorktree, "HEAD")
+		if err != nil {
+			return err
+		}
+		changes, err := DiffTreeBetween(ctx, directory, originCommit, candidateCommit)
+		if err != nil {
+			return err
+		}
+		if validateCommitted != nil {
+			if err := validateCommitted(ctx, directory, originCommit, candidateCommit, changes); err != nil {
+				return fmt.Errorf("candidate commit failed validation: %w", err)
+			}
+		}
+		if mayPush != nil {
+			if err := mayPush(); err != nil {
+				return err
+			}
+		}
+		if beforePush != nil {
+			if err := beforePush(ctx, candidateCommit); err != nil {
+				return err
+			}
+		}
+		if _, err := runGit(ctx, directory, nil, "push", "origin", candidateCommit+":refs/heads/"+branch); err != nil {
+			return fmt.Errorf("push commit to origin: %w", err)
+		}
+		pushedCommit = candidateCommit
+		if afterPushBeforeCheckout != nil {
+			if err := afterPushBeforeCheckout(ctx, candidateCommit); err != nil {
+				return err
+			}
+		}
+		if _, err := fetchOrigin(ctx, directory, branch); err != nil {
+			return err
+		}
+		if notMoved, err := bringCheckoutForward(ctx, directory, branch, candidateCommit, trusted); err != nil {
+			return err
+		} else if notMoved != "" {
+			return errors.New(notMoved)
+		}
+		return nil
+	})
+	return pushedCommit, err
+}

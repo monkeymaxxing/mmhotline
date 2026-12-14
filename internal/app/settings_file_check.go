@@ -92,6 +92,9 @@ func checkSettings(s Settings, problems *settingsProblems) {
 		if minutes := agent.SOSWaitsForAServerReplacementMinutes; minutes < 0 || minutes > sosWaitsForAServerReplacementMaximumMinutes {
 			problems.add("triage_agent.sos_waits_for_a_server_replacement_minutes", fmt.Sprintf("must be a whole number of minutes from 0 to %d: 0 turns the longer wait off, and an MMX run longer than its one-hour limit cannot finish a replacement", sosWaitsForAServerReplacementMaximumMinutes))
 		}
+		if autoUpdate := agent.AutoUpdateCodingAgent; autoUpdate != nil {
+			checkAutoUpdateCodingAgentSettings(*autoUpdate, agent.CodingAgent, problems)
+		}
 	}
 	if s.ReviewAgent != nil && s.ReviewWebhook != nil {
 		problems.add("review_webhook", "set either review_agent or review_webhook, not both")

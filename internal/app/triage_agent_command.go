@@ -20,6 +20,12 @@ func (a *App) triageAgentCommand(ctx context.Context, p Principal, action string
 		result.TriageAgentRunID, err = a.RunSoftwareReviewNow(ctx, p)
 	case "check-sign-in":
 		result.TriageAgentRunID, err = a.CheckSignInNow(ctx, p, triageAgentRole)
+	case "run-auto-update":
+		var upd CodingAgentAutoUpdate
+		upd, err = a.RunCodingAgentAutoUpdateNow(ctx, p)
+		if upd.ID != "" {
+			result.CodingAgentAutoUpdate = &upd
+		}
 	default:
 		return ErrNotFound
 	}
@@ -138,6 +144,28 @@ func (view TriageAgentView) Text() string {
 			lines = append(lines, "Commit review failure reason: "+review.FailureReason)
 		}
 		lines = append(lines, "Commit review usage: "+review.UsageText())
+	}
+	if view.AutoUpdateCodingAgent != nil {
+		lines = append(lines, view.AutoUpdateCodingAgent.Description()+".")
+	}
+	if upd := view.LatestAutoUpdate; upd != nil {
+		line := fmt.Sprintf("Latest coding agent auto-update %s (%s): %s", upd.ID, upd.Program, upd.Status)
+		if upd.FromVersion != "" && upd.ToVersion != "" && upd.FromVersion != upd.ToVersion {
+			line += fmt.Sprintf(" (%s -> %s)", upd.FromVersion, upd.ToVersion)
+		} else if upd.FromVersion != "" {
+			line += fmt.Sprintf(" (%s)", upd.FromVersion)
+		}
+		line += "; started at " + commandTime(upd.StartedAt)
+		if upd.EndedAt != nil {
+			line += "; ended at " + commandTime(*upd.EndedAt)
+		}
+		lines = append(lines, line+".")
+		if upd.Detail != "" {
+			lines = append(lines, "Coding agent auto-update detail: "+upd.Detail)
+		}
+		if upd.ErrorMessage != "" {
+			lines = append(lines, "Coding agent auto-update error: "+upd.ErrorMessage)
+		}
 	}
 	for _, connection := range view.RecentConnections {
 		target := net.JoinHostPort(connection.Host, strconv.Itoa(connection.Port))

@@ -275,8 +275,10 @@ type TriageAgentView struct {
 	SoftwareReviewSkippedForTheRunLimitAt *time.Time `json:"software_review_skipped_for_the_run_limit_at,omitempty"`
 	// RunLimit is the last 24 hours against the run limit, absent without
 	// the setup.
-	RunLimit          *TriageAgentRunLimitView     `json:"run_limit,omitempty"`
-	RecentConnections []TriageAgentProxyConnection `json:"recent_connections"`
+	RunLimit              *TriageAgentRunLimitView       `json:"run_limit,omitempty"`
+	AutoUpdateCodingAgent *CodingAgentAutoUpdateSettings `json:"auto_update_coding_agent,omitempty"`
+	LatestAutoUpdate      *CodingAgentAutoUpdate         `json:"latest_auto_update,omitempty"`
+	RecentConnections     []TriageAgentProxyConnection   `json:"recent_connections"`
 }
 
 // ScheduledSoftwareReviewIsOff says that only a person starts a software
@@ -637,6 +639,12 @@ func (a *App) TriageAgentState(ctx context.Context, p Principal) (TriageAgentVie
 			view.SoftwareReviewSkippedForTheRunLimitAt = skipped
 		}
 		if view.RunLimit, err = readTriageAgentRunLimitView(ctx, tx, a.Now().UTC()); err != nil {
+			return err
+		}
+		if view.AutoUpdateCodingAgent, err = appliedAutoUpdateCodingAgent(ctx, tx); err != nil {
+			return err
+		}
+		if view.LatestAutoUpdate, err = latestCodingAgentAutoUpdate(ctx, tx, autoUpdateProgramCodex); err != nil {
 			return err
 		}
 		// A listed host lets the triage agent through, never a review.

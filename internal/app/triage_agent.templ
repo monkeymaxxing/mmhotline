@@ -147,6 +147,47 @@ templ triageAgentPageBody(frame pageFrame, data triageAgentPageData) {
 					</details>
 				</div>
 			</section>
+			if data.AutoUpdateCodingAgent != nil || data.LatestAutoUpdate != nil {
+				<section class="panel">
+					<div class="panel-head">
+						<h2>Automatic coding agent updates</h2>
+					</div>
+					<div class="panel-body">
+						if data.AutoUpdateCodingAgent != nil {
+							<p>{ data.AutoUpdateCodingAgent.Description() }.</p>
+						} else {
+							<p>Automatic coding agent updates are turned off in the settings file.</p>
+						}
+						if data.LatestAutoUpdate != nil {
+							<dl class="facts">
+								<dt>Latest check</dt>
+								<dd>
+									{ data.LatestAutoUpdate.StateLabel() }
+									if data.LatestAutoUpdate.FromVersion != "" && data.LatestAutoUpdate.ToVersion != "" && data.LatestAutoUpdate.FromVersion != data.LatestAutoUpdate.ToVersion {
+										({ data.LatestAutoUpdate.FromVersion } to { data.LatestAutoUpdate.ToVersion })
+									} else if data.LatestAutoUpdate.FromVersion != "" {
+										({ data.LatestAutoUpdate.FromVersion })
+									}
+								</dd>
+								<dt>Started</dt>
+								<dd>{ frame.Clock(data.LatestAutoUpdate.StartedAt) }</dd>
+								if data.LatestAutoUpdate.EndedAt != nil {
+									<dt>Ended</dt>
+									<dd>{ frame.Clock(*data.LatestAutoUpdate.EndedAt) }</dd>
+								}
+							</dl>
+							if data.LatestAutoUpdate.Detail != "" {
+								<p>{ data.LatestAutoUpdate.Detail }</p>
+							}
+							if data.LatestAutoUpdate.ErrorMessage != "" {
+								<p class="form-error">{ data.LatestAutoUpdate.ErrorMessage }</p>
+							}
+						} else {
+							<p class="muted">No automatic update check has run yet.</p>
+						}
+					</div>
+				</section>
+			}
 			if data.ReviewAgent.Webhook != nil {
 				<section class="panel">
 					<div class="panel-head">

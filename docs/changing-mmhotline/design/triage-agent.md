@@ -6199,3 +6199,46 @@ instead of `approved` and `refused`:
 | `ran_and_succeeded`, `ran_and_failed`, `could_not_run`, `stale` | As for an approval request | The run's end, or for `ran_and_failed` also MMHotline's start |
 
 `result_message` and `result_for_the_agent` work as for an approval request.
+
+## Automatic coding agent updates
+
+Fast-moving pinned coding-agent harnesses (`codex` under `vars.stack_software.codex`
+in `mmx_project_settings.yml`; `claude_code` already auto-updates through
+Anthropic's apt repository) can be kept up to date automatically when the
+optional `triage_agent.auto_update_coding_agent` section is present. Core fleet
+tools (`mmx`, `mmhotline`, `mmwatchdog`, `doubleshell`, `litestream`, `rclone`)
+stay on 1-click administrator proposals.
+
+- **Cadence and cooldown:** defaults to weekly (`every_days: 7`, range 1 to 365)
+  with a 72-hour release cooldown (`min_release_age_hours: 72`, range 0 to 720).
+- **Deterministic discovery and verification:** MMHotline queries GitHub's
+  Releases API directly over an SSRF-safe, non-redirecting HTTPS client
+  (no LLM involved), filters out drafts, prereleases, releases younger than the
+  cooldown, major-version jumps, and previously rolled-back versions, compares
+  strictly by semantic version (`major.minor.patch`), requires an upstream
+  SHA-256 digest (GitHub release asset `digest` or `*SHA256SUMS`), and
+  independently downloads and hashes the release archive in Go before editing
+  anything.
+- **Surgical pin edit and narrow deployment:** MMHotline edits only the three
+  scalar lines (`version`, `download_url`, `sha256`) under
+  `vars.stack_software.codex` in `mmx_project_settings.yml` (preserving
+  comments and formatting), validates the candidate tree with `mmx validate`,
+  commits on trusted `origin/main`, and deploys exclusively through the
+  dedicated `playbooks/update_coding_agent.yml` playbook so unrelated pending
+  changes are never applied and MMHotline is never restarted mid-update. While
+  `update_coding_agent.yml` swaps binaries on disk, MMHotline reserves the
+  install slot so no triage or review run can start concurrently.
+- **Real sandboxed smoke check and automatic rollback:** After installation,
+  MMHotline runs `purpose='auto_update_smoke_check'` inside the real systemd
+  sandbox with an empty home directory, bypassing the `/v1/models` shortcut
+  even for `api_key` setups so the newly installed `codex` binary actually
+  executes. On pass, the update succeeds quietly (reported as one calm line in
+  the next periodic system summary) and supersedes open Codex proposals and
+  stale Codex findings. On playbook execution failure or smoke-check failure,
+  MMHotline verifies `origin/main` still carries its pin, pushes a revert
+  commit, re-runs `playbooks/update_coding_agent.yml`, blacklists the failed
+  version from automatic retries, and sends one `warn` alert (or `sos` if the
+  rollback itself fails) in a separate transaction. Unfinished updates in
+  `pushing`, `deploying`, `verifying`, or `rolling_back` are reconciled ahead
+  of any new discovery after a restart or triage-session preemption.
+

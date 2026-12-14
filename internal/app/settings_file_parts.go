@@ -103,6 +103,7 @@ var settingsFileParts = append([]settingsFilePart{
 		}
 		return a.SetSoftwareReviewInterval(ctx, a.settingsPrincipal(), hours)
 	}},
+	settingsAutoUpdateCodingAgentPart,
 	settingsDownAlarmWakeTimesPart,
 	settingsSystemSummaryPart,
 }, settingsPartsWithAnOutsideTest...)

@@ -21,7 +21,7 @@ import (
 )
 
 var commandActions = map[string][]string{
-	"triage-agent":         {"show", "check-sign-in", "run-software-review", "usage"},
+	"triage-agent":         {"show", "check-sign-in", "run-software-review", "run-auto-update", "usage"},
 	"review-agent":         {"show", "check-sign-in"},
 	"agent-playbook-rules": {"show", "check-whether-a-playbook-needs-a-person"},
 	"sending-services":     {"list"},
@@ -268,6 +268,10 @@ func runManagementCommand(group string, args []string) error {
 	} else if group == "proposals" && action == "prepare" {
 		// Preparing proposals may run the triage agent (5-minute limit).
 		result, err = sendCommandWithTimeout(context.Background(), *socket, request, 6*time.Minute)
+	} else if group == "triage-agent" && action == "run-auto-update" {
+		// Checking, downloading, deploying, smoke-testing, and rolling back a
+		// coding agent update can take several minutes.
+		result, err = sendCommandWithTimeout(context.Background(), *socket, request, 15*time.Minute)
 	} else {
 		result, err = sendCommand(*socket, request)
 	}

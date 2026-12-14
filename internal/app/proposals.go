@@ -110,7 +110,7 @@ type proposalRuntime struct {
 // agent_proposals table and indexes.
 func upgradeForAgentProposals(tx *sql.Tx) error {
 	for _, statement := range []string{
-		`CREATE TABLE triage_agent_runs_new (` + triageAgentRunsTableColumns + `)`,
+		`CREATE TABLE triage_agent_runs_new (` + triageAgentRunsTableColumnsFormat10 + `)`,
 		`INSERT INTO triage_agent_runs_new(` + triageAgentRunsColumnNames + `) SELECT ` + triageAgentRunsColumnNames + ` FROM triage_agent_runs`,
 		`DROP TABLE triage_agent_runs`,
 		`ALTER TABLE triage_agent_runs_new RENAME TO triage_agent_runs`,
@@ -1425,6 +1425,7 @@ type actionableProposalItem struct {
 
 func (a *App) unproposedActionableItems(ctx context.Context, ext systemSummaryExternalData) ([]actionableProposalItem, error) {
 	covered := map[string]bool{}
+	var latestAppliedCodex *CodingAgentAutoUpdate
 	err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT finding_id FROM agent_proposals WHERE finding_id != '' AND status IN ('open','approved','applying','dismissed','applied')`)
 		if err != nil {
@@ -1438,7 +1439,11 @@ func (a *App) unproposedActionableItems(ctx context.Context, ext systemSummaryEx
 			}
 			covered[fid] = true
 		}
-		return errors.Join(rows.Err(), rows.Close())
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		latestAppliedCodex, err = latestAppliedCodingAgentAutoUpdate(ctx, tx, autoUpdateProgramCodex)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -1447,6 +1452,9 @@ func (a *App) unproposedActionableItems(ctx context.Context, ext systemSummaryEx
 	for _, finding := range ext.OpenSoftwareFindings {
 		fid := canonicalSoftwareFindingID(finding)
 		if covered[fid] {
+			continue
+		}
+		if isCodexFindingSupersededByAutoUpdate(finding, latestAppliedCodex) {
 			continue
 		}
 		items = append(items, actionableProposalItem{

@@ -55,6 +55,7 @@ func settingsWithEverySecret(t *testing.T, broken bool) string {
 	}
 	return replaced(t, exampleSettingsYAML,
 		`credential: "sk-ant-oat01-example-triage-agent-credential"`, "credential: "+text("triage"),
+		`  sos_waits_for_a_server_replacement_minutes: 10`, "  sos_waits_for_a_server_replacement_minutes: 10\n  auto_update_coding_agent:\n    every_days: 7\n    min_release_age_hours: 72",
 		`credential: "sk-example-review-agent-credential"`, "credential: "+text("review"),
 		`    application_token: "azGDORePK8gMaC0QOYAMyEEuzJnyUi"`, `    application_token: "`+pushover+`"
   twilio:
