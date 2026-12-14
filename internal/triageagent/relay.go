@@ -139,7 +139,7 @@ func (relay *requestRelay) handle(connection net.Conn) Answer {
 	if err := CheckAgentRequest(request); err != nil {
 		return refused("", "The request was refused: "+err.Error())
 	}
-	if request.Kind == PlaybookRunRequest && relay.agentCopy == "" {
+	if (request.Kind == PlaybookRunRequest || request.Kind == ProposeChangeRequest) && relay.agentCopy == "" {
 		return refused("", noSystemsRepositoryMessage)
 	}
 	select {
@@ -157,6 +157,32 @@ func (relay *requestRelay) handle(connection net.Conn) Answer {
 		// None is fine: the playbook may already be on MMHotline's branch.
 		if event.AgentCommitsBundle, err = systemsrepository.AgentCommitsBundle(relay.ctx, relay.agentCopy, relay.base); err != nil {
 			return refused(event.RequestID, "Your commits could not be sent to MMHotline: "+err.Error())
+		}
+	}
+	if request.Kind == ProposeChangeRequest {
+		event = Event{
+			Event:                      "propose_change",
+			RequestID:                  event.RequestID,
+			ProposalKey:                request.ProposalKey,
+			ProposalTitle:              request.ProposalTitle,
+			ProposalSummary:            request.ProposalSummary,
+			ProposalRecommendation:     request.ProposalRecommendation,
+			ProposalFindingID:          request.ProposalFindingID,
+			ProposalBranch:             request.ProposalBranch,
+			Playbook:                   request.Playbook,
+			Inventory:                  request.Inventory,
+			ProposalLimitNodes:         request.ProposalLimitNodes,
+			ProposalAllowOutsideWindow: request.ProposalAllowOutsideWindow,
+		}
+		if request.ProposalBranch != "" {
+			bundle, bErr := systemsrepository.AgentBranchBundle(relay.ctx, relay.agentCopy, relay.base, request.ProposalBranch)
+			if bErr != nil {
+				return refused(event.RequestID, "Your proposal branch commits could not be bundled: "+bErr.Error())
+			}
+			if len(bundle) == 0 {
+				return refused(event.RequestID, "The proposal branch "+request.ProposalBranch+" has no commits after the base commit.")
+			}
+			event.AgentCommitsBundle = bundle
 		}
 	}
 	answers, message := relay.send(event)

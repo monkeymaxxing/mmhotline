@@ -40,10 +40,23 @@ const mmxRunSearchPath = "/usr/local/bin:/usr/bin:/bin"
 // SIGTERM at the time limit before it gets SIGKILL.
 const mmxRunTerminationGracePeriod = 10 * time.Second
 
+// PlaybookRunOptions holds optional allowlisted flags passed to mmx run when
+// applying an administrator-approved proposal.
+type PlaybookRunOptions struct {
+	LimitNodes string
+	ExtraVars  []string
+}
+
 // RunPlaybook runs mmx run NAME --inventory INVENTORY in MMHotline's copy, at
 // commitID, and records the run with the request. It runs one MMX run at a
 // time; the copy's lock orders it with a person's helper that runs MMX there.
 func (a *App) RunPlaybook(ctx context.Context, request TriageAgentPlaybookRunRequest, commitID string) TriageAgentPlaybookRunDecision {
+	return a.RunPlaybookWithOptions(ctx, request, commitID, PlaybookRunOptions{})
+}
+
+// RunPlaybookWithOptions runs mmx run NAME --inventory INVENTORY at commitID
+// with optional allowlisted --limit and --var flags.
+func (a *App) RunPlaybookWithOptions(ctx context.Context, request TriageAgentPlaybookRunRequest, commitID string, runOpts PlaybookRunOptions) TriageAgentPlaybookRunDecision {
 	name, ok := mmxPlaybookName(request.Playbook)
 	if !ok {
 		return TriageAgentPlaybookRunDecision{Outcome: triageagent.Refused, Message: "MMX cannot name " + request.Playbook + ", so MMHotline did not run it."}
@@ -89,7 +102,14 @@ func (a *App) RunPlaybook(ctx context.Context, request TriageAgentPlaybookRunReq
 			decision.Message = "MMHotline did not run the playbook: " + err.Error()
 			return nil
 		}
-		command := exec.CommandContext(runContext, program, "run", "--non-interactive", "--vault-password-file", filepath.Join(a.Store.Dir, mmxVaultPassphraseFileName), name, "--inventory", request.Inventory)
+		mmxArgs := []string{"run", "--non-interactive", "--vault-password-file", filepath.Join(a.Store.Dir, mmxVaultPassphraseFileName), name, "--inventory", request.Inventory}
+		if runOpts.LimitNodes != "" {
+			mmxArgs = append(mmxArgs, "--limit", runOpts.LimitNodes)
+		}
+		for _, kv := range runOpts.ExtraVars {
+			mmxArgs = append(mmxArgs, "--var", kv)
+		}
+		command := exec.CommandContext(runContext, program, mmxArgs...)
 		command.Dir = directory
 		command.Env = mmxEnvironment(a.Store.Dir)
 		// Standard input stays nil, the null device: nobody answers a prompt.
@@ -165,6 +185,9 @@ func (a *App) RunPlaybook(ctx context.Context, request TriageAgentPlaybookRunReq
 // recordMMXRun sets columns of the request's MMX run. A failed write leaves
 // the run going: the record is for people, and MMX is changing servers.
 func (a *App) recordMMXRun(ctx context.Context, request TriageAgentPlaybookRunRequest, columns string, values ...any) {
+	if request.RunID == "" || request.RequestID == "" {
+		return
+	}
 	err := a.Store.WithTransaction(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE triage_agent_requests SET `+columns+` WHERE run_id=? AND request_id=?`, append(values, request.RunID, request.RequestID)...)
 		return err

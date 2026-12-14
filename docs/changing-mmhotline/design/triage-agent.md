@@ -1871,6 +1871,8 @@ in the last 24 hours, a rolling window:
 
 - a triage session's runs, except a person's hand-over;
 - the scheduled software reviews (`started_by` is `MMHotline`);
+- the scheduled system summaries (`weekly_report` with `started_by` `MMHotline`);
+- the proposal preparation runs (`proposal_prep`, whether scheduled or started through `mmhotline proposals prepare`);
 - the commit reviews.
 
 Not counted: setup tests, sign-in checks, a software review a person

@@ -41,6 +41,7 @@ var commandActions = map[string][]string{
 	// check, trust-through, and mark-reviewed act; list and show only read.
 	"commit-reviews": {"check", "trust-through", "mark-reviewed", "list", "show"},
 	"system-summary": {"record", "remove-check", "preview", "send-now"},
+	"proposals":      {"list", "show", "approve", "dismiss", "prepare"},
 }
 
 func runManagementCommand(group string, args []string) error {
@@ -104,6 +105,8 @@ func runManagementCommand(group string, args []string) error {
 		validate = commitReviewsFlags(flags, action, &request.CommitReviews)
 	case "system-summary":
 		validate = systemSummaryFlags(flags, action, &request.SystemSummary)
+	case "proposals":
+		validate = proposalsFlags(flags, action, &request.Proposals)
 	case "contact-methods":
 		in := &request.ContactMethods
 		if action == "list" || action == "add" {
@@ -261,6 +264,9 @@ func runManagementCommand(group string, args []string) error {
 	} else if group == "system-summary" && (action == "preview" || action == "send-now") {
 		// Generating a system summary may call the triage agent (5-minute limit)
 		// and fall back cleanly if it times out.
+		result, err = sendCommandWithTimeout(context.Background(), *socket, request, 6*time.Minute)
+	} else if group == "proposals" && action == "prepare" {
+		// Preparing proposals may run the triage agent (5-minute limit).
 		result, err = sendCommandWithTimeout(context.Background(), *socket, request, 6*time.Minute)
 	} else {
 		result, err = sendCommand(*socket, request)

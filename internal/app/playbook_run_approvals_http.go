@@ -495,6 +495,11 @@ func (a *App) approvalsPageHTTP(w http.ResponseWriter, r *http.Request) {
 		HTTPError(w, err)
 		return
 	}
+	openProposals, decidedProposals, err := a.Proposals(r.Context(), p)
+	if err != nil {
+		HTTPError(w, err)
+		return
+	}
 	var waiting, warned []ApprovalRequestView
 	for _, v := range open {
 		if v.Warned {
@@ -508,13 +513,14 @@ func (a *App) approvalsPageHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	renderPage(w, 200, "Approvals", frame, nil, approvalsPageBody(frame, approvalsPageData{waiting, warned, decided, commits, approvedByTheTriageAgent, a.CSRFToken(w, r)}))
+	renderPage(w, 200, "Approvals", frame, nil, approvalsPageBody(frame, approvalsPageData{waiting, warned, decided, commits, approvedByTheTriageAgent, openProposals, decidedProposals, a.CSRFToken(w, r)}))
 }
 
 // approvalsPageData is what the Approvals page shows (playbook_run_approvals.templ).
 type approvalsPageData struct {
 	Waiting, Warned, Decided          []ApprovalRequestView
 	Commits, ApprovedByTheTriageAgent []CommitReview
+	OpenProposals, DecidedProposals   []AgentProposal
 	CSRF                              string
 }
 

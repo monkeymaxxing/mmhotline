@@ -112,6 +112,7 @@ func (a *App) Handler() http.Handler {
 	a.RegisterTriageAgentRoutes(mux)
 	a.RegisterAgentPlaybookRulesRoutes(mux)
 	a.RegisterApprovalRoutes(mux)
+	a.RegisterProposalRoutes(mux)
 	a.RegisterTriageSessionRoutes(mux)
 	a.RegisterPeopleRoutes(mux)
 	a.RegisterCoverageRoutes(mux)

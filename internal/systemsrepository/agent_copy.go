@@ -66,20 +66,50 @@ func PrepareAgentCopy(ctx context.Context, directory string, bundle []byte, base
 // branch after base, or nil when there are none. Uncommitted changes are not
 // sent: the agent shares only what it committed.
 func AgentCommitsBundle(ctx context.Context, directory, baseCommitID string) ([]byte, error) {
+	return AgentBranchBundle(ctx, directory, baseCommitID, "main")
+}
+
+// CheckProposalBranchName validates a short local branch name inside the
+// agent's copy (without the refs/heads/ prefix).
+func CheckProposalBranchName(branch string) error {
+	if branch == "" || len(branch) > 64 {
+		return fmt.Errorf("branch name must be 1 to 64 characters")
+	}
+	if strings.HasPrefix(branch, "-") || strings.HasPrefix(branch, "/") || strings.HasSuffix(branch, "/") ||
+		strings.Contains(branch, "..") || strings.Contains(branch, "//") || strings.HasSuffix(branch, ".lock") ||
+		strings.Contains(branch, "@{") {
+		return fmt.Errorf("branch name %q is not allowed", branch)
+	}
+	for _, r := range branch {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' || r == '/' {
+			continue
+		}
+		return fmt.Errorf("branch name %q contains disallowed characters", branch)
+	}
+	return nil
+}
+
+// AgentBranchBundle returns a bundle of the commits on refs/heads/<branch> in
+// the agent's copy after baseCommitID, or nil when there are none.
+func AgentBranchBundle(ctx context.Context, directory, baseCommitID, branch string) ([]byte, error) {
 	if err := checkCommitID(baseCommitID); err != nil {
 		return nil, err
 	}
-	commits := baseCommitID + "..refs/heads/main"
+	if err := CheckProposalBranchName(branch); err != nil {
+		return nil, err
+	}
+	ref := "refs/heads/" + branch
+	commits := baseCommitID + ".." + ref
 	count, err := runGit(ctx, directory, agentCopyEnvironment, "rev-list", "--count", commits)
 	if err != nil {
-		return nil, fmt.Errorf("count the agent's commits: %w", err)
+		return nil, fmt.Errorf("count the agent's commits on %s: %w", branch, err)
 	}
 	if strings.TrimSpace(count) == "0" {
 		return nil, nil
 	}
 	bundle, err := createBundle(ctx, directory, agentCopyEnvironment, commits)
 	if err != nil {
-		return nil, fmt.Errorf("bundle the agent's commits: %w", err)
+		return nil, fmt.Errorf("bundle the agent's commits on %s: %w", branch, err)
 	}
 	return bundle, nil
 }

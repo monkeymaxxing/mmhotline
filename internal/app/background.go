@@ -29,6 +29,8 @@ func (a *App) RunBackground(ctx context.Context, report func(error)) {
 	defer a.triageAgent.backgroundRunStarts.Wait()
 	// An approved playbook run records its result before the stores close.
 	defer a.triageAgent.approvedPlaybookRuns.Wait()
+	// Approved 1-click proposals finish recording their result before close.
+	defer a.proposals.wg.Wait()
 	for ctx.Err() == nil {
 		a.backgroundRound(ctx, report)
 		timer := time.NewTimer(time.Second)
@@ -138,6 +140,9 @@ func (a *App) teamBackgroundWork(ctx context.Context, report func(error)) bool {
 	}
 	if err := a.DriveApprovedPlaybookRuns(ctx); err != nil {
 		fail(fmt.Errorf("run the approved playbooks: %w", err))
+	}
+	if err := a.DriveApprovedProposals(ctx); err != nil {
+		fail(fmt.Errorf("apply approved proposals: %w", err))
 	}
 	if err := a.WatchAlertSourceCheckIns(ctx); err != nil {
 		fail(fmt.Errorf("watch check-ins: %w", err))

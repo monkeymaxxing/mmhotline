@@ -118,6 +118,15 @@ type Event struct {
 	// decision on a commit it reviewed, approve or needs_a_person.
 	CommitID             string `json:"commit_id,omitempty"`
 	CommitReviewDecision string `json:"commit_review_decision,omitempty"`
+	// Proposal fields are on propose_change.
+	ProposalKey                string `json:"proposal_key,omitempty"`
+	ProposalTitle              string `json:"proposal_title,omitempty"`
+	ProposalSummary            string `json:"proposal_summary,omitempty"`
+	ProposalRecommendation     string `json:"proposal_recommendation,omitempty"`
+	ProposalFindingID          string `json:"proposal_finding_id,omitempty"`
+	ProposalBranch             string `json:"proposal_branch,omitempty"`
+	ProposalLimitNodes         string `json:"proposal_limit_nodes,omitempty"`
+	ProposalAllowOutsideWindow bool   `json:"proposal_allow_outside_window,omitempty"`
 	// AboutAlertIDs are on report and playbook_run_requested: the alerts
 	// the agent named with --about-alert-id.
 	AboutAlertIDs []string `json:"about_alert_ids,omitempty"`

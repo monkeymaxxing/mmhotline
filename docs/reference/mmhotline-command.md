@@ -14,7 +14,7 @@ people start with.
 Every command of these groups takes the common flags: `people`,
 `sending-services`, `triage-agent`, `review-agent`, `agent-playbook-rules`,
 `contact-methods`, `alert-sources`, `schedules`, `status-page`,
-`down-alarm`, `incidents`, `alerts`, `triage-sessions`, `approval-requests`, `commit-reviews`, and `system-summary`. `settings apply` and
+`down-alarm`, `incidents`, `alerts`, `triage-sessions`, `approval-requests`, `commit-reviews`, `proposals`, and `system-summary`. `settings apply` and
 `settings show` take them too. The exceptions are named in their entries:
 `status-page set-up` and `triage-agent check-preparation` take only
 `--json` and `--help`, and the commands
@@ -3091,3 +3091,46 @@ sudo mmhotline system-summary send-now
 `--receive-system-summary true|false` on every contact method type except
 `automated_voice_call` (which refuses `true`). New non-voice contact methods
 default to `receive_system_summary: true`.
+
+## mmhotline proposals
+
+Lists, inspects, approves, dismisses, or prepares verified 1-click agent
+proposals.
+
+```sh
+sudo mmhotline proposals list
+sudo mmhotline proposals show --proposal-id PROPOSAL_ID
+sudo mmhotline proposals approve --proposal-id PROPOSAL_ID
+sudo mmhotline proposals dismiss --proposal-id PROPOSAL_ID --reason "Keeping current version for now"
+sudo mmhotline proposals prepare
+```
+
+| Action | Flags | Meaning |
+| --- | --- | --- |
+| `list` | Common flags | Lists open (waiting, approved, applying) and recent proposals |
+| `show` | `--proposal-id ID` and common flags | Shows one proposal's summary, verified diff, follow-up playbook, and apply output or error |
+| `approve` | `--proposal-id ID` and common flags | Approves an open proposal so MMHotline merges and pushes its frozen commit to `origin` and runs any allowlisted follow-up playbook |
+| `dismiss` | `--proposal-id ID`, `[--reason TEXT]`, and common flags | Dismisses an open proposal, deletes its staged Git ref, and suppresses its exact finding ID from nagging in future summaries |
+| `prepare` | Common flags | Runs one bounded `proposal_prep` triage-agent run when unproposed actionable findings exist (counts toward `most_runs_in_24_hours` and accepts only `propose-change` requests) |
+
+Inside a triage agent run, the agent submits a verified 1-click proposal with:
+
+```sh
+mmhotline triage-agent propose-change \
+  --proposal-key KEY \
+  --title TITLE \
+  --summary-file FILE \
+  [--recommendation approve|optional|dismiss] \
+  [--finding-id ID] \
+  [--branch BRANCH] \
+  [--playbook PATH --inventory NAME [--limit NODES] [--allow-outside-maintenance-window]] \
+  [--json]
+```
+
+MMHotline validates every commit on `--branch` against a strict path allowlist
+(`mmx_project_settings.yml` `vars.stack_software` pins only, deletion-only
+cleanup in `software_outside_the_distribution.yml`, and `triage_agent_notes/*`),
+verifies upstream release URLs and SHA-256 digests directly in Go, runs
+`mmx validate` on an exported candidate tree, and checks any follow-up playbook
+against the supported maintenance allowlist before staging the commit under a
+private ref. Nothing is pushed or executed until an administrator approves.

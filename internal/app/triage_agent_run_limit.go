@@ -102,7 +102,7 @@ func addRunLimit(tx *sql.Tx) error {
 // person. Nor is a run that MMHotline's own stop or restart cut short, or a
 // review stopped to make way for a triage session: those did not do the
 // work they were started for, and a restart must not use up the limit.
-const runCountsTowardTheRunLimit = `(r.purpose='commit_review' OR (r.purpose IN ('software_review','weekly_report') AND r.started_by='MMHotline') OR (r.purpose='triage_session' AND NOT EXISTS(SELECT 1 FROM triage_sessions hs WHERE hs.hand_over_run_id=r.id))) AND r.end_cause NOT IN ('mmhotline_stopped','mmhotline_restarted','stopped_for_a_triage_session')`
+const runCountsTowardTheRunLimit = `(r.purpose IN ('commit_review','proposal_prep') OR (r.purpose IN ('software_review','weekly_report') AND r.started_by='MMHotline') OR (r.purpose='triage_session' AND NOT EXISTS(SELECT 1 FROM triage_sessions hs WHERE hs.hand_over_run_id=r.id))) AND r.end_cause NOT IN ('mmhotline_stopped','mmhotline_restarted','stopped_for_a_triage_session')`
 
 // MostRunsIn24Hours is the settings file's
 // triage_agent.most_runs_in_24_hours: a whole number of runs, 1 or more, or
@@ -448,7 +448,7 @@ func (a *App) runLimitReached(ctx context.Context, tx *sql.Tx, state runLimitSta
 		return err
 	}
 	var active bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM triage_agent_runs WHERE state='running' AND purpose IN ('triage_session','software_review','commit_review'))`).Scan(&active); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM triage_agent_runs WHERE state='running' AND purpose IN ('triage_session','software_review','commit_review','proposal_prep'))`).Scan(&active); err != nil {
 		return err
 	}
 	first := runLimitPromise + " New alerts now go straight to people: warnings are not held, and an SOS wakes the person on call without the agent's wait."
@@ -701,6 +701,8 @@ func runLimitUseLines(ctx context.Context, tx *sql.Tx, now time.Time) ([]string,
 			count("software review", "the scheduled software review", false)
 		case r.purpose == "weekly_report":
 			count("system summary", "the system summary", false)
+		case r.purpose == "proposal_prep":
+			count("proposal preparation", "proposal preparation", false)
 		case r.purpose == "commit_review":
 			count("commit review", "the commit reviews", false)
 		case r.problems > 1:

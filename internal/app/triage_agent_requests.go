@@ -83,6 +83,20 @@ func (a *App) answerTriageAgentRequest(run *triageAgentActiveRun, event triageag
 		request = triageagent.AgentRequest{Kind: triageagent.PlaybookRunRequest, Playbook: run.redact(event.Playbook), Inventory: run.redact(event.Inventory), Diagnosis: run.redact(event.Diagnosis), AboutAlertIDs: event.AboutAlertIDs}
 	case "commit_review":
 		request.Kind, request.CommitID, request.CommitReviewDecision = triageagent.CommitReviewRequest, run.redact(event.CommitID), run.redact(event.CommitReviewDecision)
+	case "propose_change":
+		request = triageagent.AgentRequest{
+			Kind:                       triageagent.ProposeChangeRequest,
+			ProposalKey:                run.redact(event.ProposalKey),
+			ProposalTitle:              run.redact(event.ProposalTitle),
+			ProposalSummary:            run.redact(event.ProposalSummary),
+			ProposalRecommendation:     run.redact(event.ProposalRecommendation),
+			ProposalFindingID:          run.redact(event.ProposalFindingID),
+			ProposalBranch:             run.redact(event.ProposalBranch),
+			Playbook:                   run.redact(event.Playbook),
+			Inventory:                  run.redact(event.Inventory),
+			ProposalLimitNodes:         run.redact(event.ProposalLimitNodes),
+			ProposalAllowOutsideWindow: event.ProposalAllowOutsideWindow,
+		}
 	}
 	// What the report or request covers, in a triage session's run: the
 	// alerts it named, checked here, at MMHotline's trust boundary.
@@ -147,6 +161,12 @@ func (a *App) decideTriageAgentRequest(run *triageAgentActiveRun, requestID stri
 	}
 	if err := triageagent.CheckAgentRequest(request); err != nil {
 		return refused(requestRefusedText(err))
+	}
+	if run.purpose == "proposal_prep" && request.Kind != triageagent.ProposeChangeRequest {
+		return refused("A proposal preparation run may only submit 1-click proposals with mmhotline triage-agent propose-change.")
+	}
+	if request.Kind == triageagent.ProposeChangeRequest {
+		return a.decideProposeChange(run, requestID, request, bundle)
 	}
 	if request.Kind == triageagent.CommitReviewRequest {
 		return a.decideCommitReview(run, request)

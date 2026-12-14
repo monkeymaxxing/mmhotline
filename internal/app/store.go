@@ -88,6 +88,11 @@ type App struct {
 	// in tests so httptest servers can be used without weakening URL rules.
 	reviewWebhookHTTPClient func(timeout time.Duration) *http.Client
 	systemSummaries         systemSummaryRuntime
+	proposals               proposalRuntime
+	// proposalHTTPClient and proposalMMXValidate are test hooks for proposal
+	// artifact downloads and mmx validate checks.
+	proposalHTTPClient  func(initialURL string) *http.Client
+	proposalMMXValidate func(ctx context.Context, dir string) error
 }
 
 func New(store *Store) *App {
@@ -263,6 +268,8 @@ var databaseFormatUpgrades = []func(*sql.Tx) error{
 	addWeeklyReports,
 	// Format 9: triage-agent-written weekly reports (adds 'weekly_report' purpose to triage_agent_runs and metadata columns to weekly_reports).
 	upgradeWeeklyReportsForTriageAgent,
+	// Format 10: verified 1-click agent proposals (adds 'proposal_prep' purpose, 'propose_change' request kind, and agent_proposals table).
+	upgradeForAgentProposals,
 }
 
 // currentDatabaseFormat is the format Setup creates and Open upgrades to.

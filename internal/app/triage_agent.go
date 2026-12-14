@@ -16,6 +16,26 @@ import (
 	"mmhotline/internal/triageagent"
 )
 
+const triageAgentRequestsTableColumns = ` run_id TEXT NOT NULL REFERENCES triage_agent_runs(id), request_id TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('playbook_run','report','commit_review','propose_change')),
+ playbook TEXT NOT NULL DEFAULT '', inventory TEXT NOT NULL DEFAULT '',
+ alert_severity TEXT NOT NULL DEFAULT '', report_text TEXT NOT NULL DEFAULT '',
+ requested_at INTEGER NOT NULL,
+ outcome TEXT NOT NULL DEFAULT '' CHECK(outcome IN ('','ran_and_succeeded','ran_and_failed','waits_for_a_person','refused','recorded')),
+ message TEXT NOT NULL DEFAULT '', answered_at INTEGER NOT NULL DEFAULT 0,
+ playbook_read_at_commit_id TEXT NOT NULL DEFAULT '',
+ playbook_run_started_at INTEGER NOT NULL DEFAULT 0,
+ playbook_run_waiting_for_another_run_since INTEGER NOT NULL DEFAULT 0,
+ playbook_run_ended_at INTEGER NOT NULL DEFAULT 0, playbook_run_exit_code INTEGER,
+ playbook_run_output TEXT NOT NULL DEFAULT '',
+ diagnosis TEXT NOT NULL DEFAULT '',
+ commit_id TEXT NOT NULL DEFAULT '',
+ commit_review_decision TEXT NOT NULL DEFAULT '' CHECK(commit_review_decision IN ('','approve','needs_a_person')),
+ ` + triageAgentRequestReportAlertIDColumn + `,
+ PRIMARY KEY(run_id, request_id)`
+
+const triageAgentRequestsColumnNames = `run_id,request_id,kind,playbook,inventory,alert_severity,report_text,requested_at,outcome,message,answered_at,playbook_read_at_commit_id,playbook_run_started_at,playbook_run_waiting_for_another_run_since,playbook_run_ended_at,playbook_run_exit_code,playbook_run_output,diagnosis,commit_id,commit_review_decision,report_alert_id`
+
 const triageAgentSchema = `
 CREATE TABLE triage_agent_setup (
  id INTEGER PRIMARY KEY CHECK(id=1), coding_agent TEXT NOT NULL,
@@ -52,23 +72,7 @@ CREATE TABLE triage_agent_commits (
  PRIMARY KEY(run_id, request_id)
 );
 CREATE TABLE triage_agent_requests (
- run_id TEXT NOT NULL REFERENCES triage_agent_runs(id), request_id TEXT NOT NULL,
- kind TEXT NOT NULL CHECK(kind IN ('playbook_run','report','commit_review')),
- playbook TEXT NOT NULL DEFAULT '', inventory TEXT NOT NULL DEFAULT '',
- alert_severity TEXT NOT NULL DEFAULT '', report_text TEXT NOT NULL DEFAULT '',
- requested_at INTEGER NOT NULL,
- outcome TEXT NOT NULL DEFAULT '' CHECK(outcome IN ('','ran_and_succeeded','ran_and_failed','waits_for_a_person','refused','recorded')),
- message TEXT NOT NULL DEFAULT '', answered_at INTEGER NOT NULL DEFAULT 0,
- playbook_read_at_commit_id TEXT NOT NULL DEFAULT '',
- playbook_run_started_at INTEGER NOT NULL DEFAULT 0,
- playbook_run_waiting_for_another_run_since INTEGER NOT NULL DEFAULT 0,
- playbook_run_ended_at INTEGER NOT NULL DEFAULT 0, playbook_run_exit_code INTEGER,
- playbook_run_output TEXT NOT NULL DEFAULT '',
- diagnosis TEXT NOT NULL DEFAULT '',
- commit_id TEXT NOT NULL DEFAULT '',
- commit_review_decision TEXT NOT NULL DEFAULT '' CHECK(commit_review_decision IN ('','approve','needs_a_person')),
- ` + triageAgentRequestReportAlertIDColumn + `,
- PRIMARY KEY(run_id, request_id)
+` + triageAgentRequestsTableColumns + `
 );
 CREATE TABLE triage_agent_run_steps (
  run_id TEXT NOT NULL REFERENCES triage_agent_runs(id), sequence INTEGER NOT NULL,

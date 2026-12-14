@@ -135,7 +135,7 @@ func (a *App) readPageFrame(ctx context.Context, p Principal, path string) (page
 		// An approval request waits for a person; a warned run goes ahead
 		// by itself unless someone stops it.
 		var approvals int
-		if err = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM triage_agent_playbook_runs_waiting_for_a_person WHERE state=? AND rule=?) + (SELECT count(*) FROM triage_agent_refused_commits WHERE reviewed_at IS NULL)`, approvalOpen, getPermissionThenAct).Scan(&approvals); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM triage_agent_playbook_runs_waiting_for_a_person WHERE state=? AND rule=?) + (SELECT count(*) FROM triage_agent_refused_commits WHERE reviewed_at IS NULL) + (SELECT count(*) FROM agent_proposals WHERE status=?)`, approvalOpen, getPermissionThenAct, proposalStatusOpen).Scan(&approvals); err != nil {
 			return err
 		}
 		frame.Menu = pageMenu(m, path, approvals)

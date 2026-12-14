@@ -20,7 +20,22 @@ import (
 	"mmhotline/internal/triageagent"
 )
 
-const triageAgentRunsTableColumns = ` id TEXT PRIMARY KEY, purpose TEXT NOT NULL CHECK(purpose IN ('setup_test','sign_in_check','triage_session','software_review','commit_review','review_agent_setup_test','review_agent_sign_in_check','playbook_review','weekly_report')),
+const triageAgentRunsTableColumnsFormat9 = ` id TEXT PRIMARY KEY, purpose TEXT NOT NULL CHECK(purpose IN ('setup_test','sign_in_check','triage_session','software_review','commit_review','review_agent_setup_test','review_agent_sign_in_check','playbook_review','weekly_report')),
+ coding_agent TEXT NOT NULL, credential_type TEXT NOT NULL, coding_agent_session_id TEXT NOT NULL DEFAULT '',
+ state TEXT NOT NULL CHECK(state IN ('running','finished','stopped','failed')),
+ started_at INTEGER NOT NULL, started_by TEXT NOT NULL, ended_at INTEGER NOT NULL DEFAULT 0,
+ answer TEXT NOT NULL DEFAULT '', failure_reason TEXT NOT NULL DEFAULT '', cost_in_us_dollars REAL,
+ input_tokens INTEGER NOT NULL DEFAULT 0, cached_input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+ coding_agent_session_total_cost_in_us_dollars REAL,
+ coding_agent_session_total_input_tokens INTEGER NOT NULL DEFAULT 0,
+ coding_agent_session_total_cached_input_tokens INTEGER NOT NULL DEFAULT 0,
+ coding_agent_session_total_output_tokens INTEGER NOT NULL DEFAULT 0,
+ triage_session_id TEXT NOT NULL DEFAULT '',
+ inventory_servers_not_listed_because TEXT NOT NULL DEFAULT '',
+ vendor_page_hosts_not_listed_because TEXT NOT NULL DEFAULT '',
+ ` + runEndCauseColumn
+
+const triageAgentRunsTableColumns = ` id TEXT PRIMARY KEY, purpose TEXT NOT NULL CHECK(purpose IN ('setup_test','sign_in_check','triage_session','software_review','commit_review','review_agent_setup_test','review_agent_sign_in_check','playbook_review','weekly_report','proposal_prep')),
  coding_agent TEXT NOT NULL, credential_type TEXT NOT NULL, coding_agent_session_id TEXT NOT NULL DEFAULT '',
  state TEXT NOT NULL CHECK(state IN ('running','finished','stopped','failed')),
  started_at INTEGER NOT NULL, started_by TEXT NOT NULL, ended_at INTEGER NOT NULL DEFAULT 0,
@@ -156,7 +171,7 @@ func addWeeklyReports(tx *sql.Tx) error {
 // columns to weekly_reports.
 func upgradeWeeklyReportsForTriageAgent(tx *sql.Tx) error {
 	for _, statement := range []string{
-		`CREATE TABLE triage_agent_runs_new (` + triageAgentRunsTableColumns + `)`,
+		`CREATE TABLE triage_agent_runs_new (` + triageAgentRunsTableColumnsFormat9 + `)`,
 		`INSERT INTO triage_agent_runs_new(` + triageAgentRunsColumnNames + `) SELECT ` + triageAgentRunsColumnNames + ` FROM triage_agent_runs`,
 		`DROP TABLE triage_agent_runs`,
 		`ALTER TABLE triage_agent_runs_new RENAME TO triage_agent_runs`,
@@ -785,64 +800,7 @@ func readOpenSoftwareFindings(path string) []string {
 	if err != nil {
 		return nil
 	}
-	lines := strings.Split(string(raw), "\n")
-	inSection := false
-	var findings []string
-	for i := 0; i < len(lines); i++ {
-		trimmed := strings.TrimSpace(lines[i])
-		if strings.HasPrefix(trimmed, "#") {
-			heading := strings.TrimLeft(trimmed, "#")
-			if strings.HasPrefix(heading, " ") {
-				normalized := strings.ToLower(strings.TrimRight(strings.TrimSpace(heading), ":"))
-				if strings.HasPrefix(normalized, "findings a person must act on") {
-					inSection = true
-					continue
-				}
-				if inSection {
-					break
-				}
-				continue
-			}
-		}
-		if !inSection || trimmed == "" || trimmed == "---" || trimmed == "***" {
-			continue
-		}
-		if strings.EqualFold(trimmed, "No open findings.") || strings.EqualFold(trimmed, "None.") || strings.EqualFold(trimmed, "None") {
-			continue
-		}
-		// Skip markdown table separator rows and header rows immediately above them.
-		if markdownTableSepPattern.MatchString(trimmed) {
-			continue
-		}
-		if strings.Contains(trimmed, "|") && i+1 < len(lines) && markdownTableSepPattern.MatchString(strings.TrimSpace(lines[i+1])) {
-			continue
-		}
-		item := trimmed
-		switch {
-		case strings.HasPrefix(item, "- ") || strings.HasPrefix(item, "* "):
-			item = strings.TrimSpace(item[2:])
-		case numberedListPrefixPattern.MatchString(item):
-			item = strings.TrimSpace(numberedListPrefixPattern.ReplaceAllString(item, ""))
-		case strings.HasPrefix(item, "|") && strings.HasSuffix(item, "|"):
-			cells := strings.Split(strings.Trim(item, "|"), "|")
-			var cleaned []string
-			for _, cell := range cells {
-				if c := strings.TrimSpace(cell); c != "" {
-					cleaned = append(cleaned, c)
-				}
-			}
-			item = strings.Join(cleaned, " - ")
-		}
-		item = cleanMarkdownInline(item)
-		if item == "" || strings.EqualFold(item, "No open findings.") || strings.EqualFold(item, "None.") {
-			continue
-		}
-		findings = append(findings, truncateRunes(item, 2000))
-		if len(findings) >= 10 {
-			break
-		}
-	}
-	return findings
+	return parseOpenSoftwareFindingsText(string(raw))
 }
 
 func readOptionalSystemsRepoText(storeDir, relativePath string, maxBytes int64) string {
@@ -905,6 +863,10 @@ type systemSummaryDBData struct {
 	SoftwareReviewsFinished int
 	SoftwareReviewsFailed   int
 	CredentialIssues        []string
+	OpenProposalsCount      int
+	OpenProposals           []AgentProposal
+	CoveredSoftwareIDs      map[string]bool
+	CoveredFleetCheckIDs    map[string]bool
 }
 
 func systemSummaryPeriodStart(periodEnd time.Time, zone *time.Location, periodDays int) time.Time {
@@ -1057,6 +1019,51 @@ func readSystemSummaryDBData(ctx context.Context, tx *sql.Tx, periodEnd time.Tim
 	if data.CredentialIssues, err = readCodingAgentCredentialIssues(ctx, tx, periodEnd); err != nil {
 		return data, err
 	}
+	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM agent_proposals WHERE status IN ('open','approved','applying')`).Scan(&data.OpenProposalsCount); err != nil {
+		return data, err
+	}
+	if data.OpenProposals, err = readAgentProposals(ctx, tx, `status IN ('open','approved','applying') ORDER BY created_at DESC, id DESC LIMIT 10`); err != nil {
+		return data, err
+	}
+	data.CoveredSoftwareIDs = map[string]bool{}
+	data.CoveredFleetCheckIDs = map[string]bool{}
+	// Every shown open/approved/applying proposal covers its finding.
+	for _, prop := range data.OpenProposals {
+		if prop.FindingID == "" {
+			continue
+		}
+		if strings.HasPrefix(prop.FindingID, "fleet_check:") {
+			data.CoveredFleetCheckIDs[prop.FindingID] = true
+		} else {
+			data.CoveredSoftwareIDs[prop.FindingID] = true
+		}
+	}
+	// Dismissed proposals suppress their exact finding ID (both software and
+	// specific fleet-check occurrences). Applied proposals suppress software
+	// findings (which may still be in notes) but NEVER suppress a still-active
+	// live fleet_check (e.g., a reboot playbook that skipped a single-server
+	// pool outside its maintenance window).
+	coveredRows, err := tx.QueryContext(ctx, `SELECT finding_id, status FROM agent_proposals WHERE finding_id != '' AND status IN ('dismissed','applied')`)
+	if err != nil {
+		return data, err
+	}
+	for coveredRows.Next() {
+		var fid, status string
+		if err = coveredRows.Scan(&fid, &status); err != nil {
+			coveredRows.Close()
+			return data, err
+		}
+		if strings.HasPrefix(fid, "fleet_check:") {
+			if status == proposalStatusDismissed {
+				data.CoveredFleetCheckIDs[fid] = true
+			}
+		} else {
+			data.CoveredSoftwareIDs[fid] = true
+		}
+	}
+	if err = errors.Join(coveredRows.Err(), coveredRows.Close()); err != nil {
+		return data, err
+	}
 	return data, nil
 }
 
@@ -1185,20 +1192,33 @@ func renderSystemSummaryFacts(db systemSummaryDBData, ext systemSummaryExternalD
 					continue
 				}
 				attentionCount++
-				detail := node.Name
 				if node.State == "silent" {
-					detail += " (silent)"
-				} else if node.Report != nil && len(node.Report.Summary.Attention) > 0 {
-					first := node.Report.Summary.Attention[0]
-					label := first.WhatIsChecked
-					if label == "" {
-						label = first.Check
-					}
-					if label != "" {
-						detail += " (" + label + ")"
-					}
+					attentionServers = append(attentionServers, node.Name+" (silent)")
+					continue
 				}
-				attentionServers = append(attentionServers, detail)
+				if node.Report != nil && len(node.Report.Summary.Attention) > 0 {
+					var uncoveredLabels []string
+					for _, att := range node.Report.Summary.Attention {
+						if att.Check != "" && db.CoveredFleetCheckIDs[canonicalFleetCheckID(node.Name, att.Check, att.Since)] {
+							continue
+						}
+						label := att.WhatIsChecked
+						if label == "" {
+							label = att.Check
+						}
+						if label != "" {
+							uncoveredLabels = append(uncoveredLabels, label)
+						}
+					}
+					if len(uncoveredLabels) == 0 {
+						// Every attention check on this server is already covered
+						// by a 1-click proposal or dismissed by an administrator.
+						continue
+					}
+					attentionServers = append(attentionServers, node.Name+" ("+uncoveredLabels[0]+")")
+				} else {
+					attentionServers = append(attentionServers, node.Name)
+				}
 			}
 			total := healthyCount + attentionCount
 			switch {
@@ -1279,6 +1299,9 @@ func renderSystemSummaryFacts(db systemSummaryDBData, ext systemSummaryExternalD
 		}
 	}
 	for _, finding := range ext.OpenSoftwareFindings {
+		if db.CoveredSoftwareIDs[canonicalSoftwareFindingID(finding)] {
+			continue
+		}
 		waiting = append(waiting, waitingItem{
 			Summary:  "Software finding: " + finding,
 			NextStep: "Ask your laptop coding agent to review triage_agent_notes/open_software_findings.md in your systems repository (update, keep, or clear this finding).",
@@ -1336,7 +1359,9 @@ func renderSystemSummaryFacts(db systemSummaryDBData, ext systemSummaryExternalD
 		triageLine = strings.Join(parts, ", ")
 	}
 
-	quietPeriod := db.SOSCount == 0 && db.WarningCount == 0 && totalRuns == 0 && len(waiting) == 0 && ext.FleetViewError == ""
+	openProposalsCount := max(db.OpenProposalsCount, len(db.OpenProposals))
+	totalActionable := openProposalsCount + len(waiting)
+	quietPeriod := db.SOSCount == 0 && db.WarningCount == 0 && totalRuns == 0 && totalActionable == 0 && ext.FleetViewError == ""
 
 	// Headline.
 	var headline string
@@ -1345,10 +1370,14 @@ func renderSystemSummaryFacts(db systemSummaryDBData, ext systemSummaryExternalD
 		headline = "All quiet. " + fleetLine
 	case quietPeriod:
 		headline = "All quiet."
-	case len(waiting) > 0 && fleetLine != "":
-		headline = fmt.Sprintf("%s %s waiting on you.", fleetLine, countedNoun(len(waiting), "item", "items"))
-	case len(waiting) > 0:
-		headline = fmt.Sprintf("%s waiting on you.", countedNoun(len(waiting), "item", "items"))
+	case openProposalsCount > 0 && len(waiting) == 0 && fleetLine != "":
+		headline = fmt.Sprintf("%s %s ready for 1-click approval.", fleetLine, countedNoun(openProposalsCount, "recommendation", "recommendations"))
+	case openProposalsCount > 0 && len(waiting) == 0:
+		headline = fmt.Sprintf("%s ready for 1-click approval.", countedNoun(openProposalsCount, "recommendation", "recommendations"))
+	case totalActionable > 0 && fleetLine != "":
+		headline = fmt.Sprintf("%s %s waiting on you.", fleetLine, countedNoun(totalActionable, "item", "items"))
+	case totalActionable > 0:
+		headline = fmt.Sprintf("%s waiting on you.", countedNoun(totalActionable, "item", "items"))
 	case fleetLine != "":
 		headline = fleetLine
 	default:
@@ -1412,6 +1441,27 @@ func renderSystemSummaryFacts(db systemSummaryDBData, ext systemSummaryExternalD
 		full = append(full, line)
 	}
 
+	if len(db.OpenProposals) > 0 {
+		full = append(full, "", "Recommendations ready for 1-click approval:")
+		for _, prop := range db.OpenProposals {
+			full = append(full, fmt.Sprintf("- %s (%s)", prop.Title, prop.RecommendationLabel()))
+			if line := firstSummaryLine(prop.Summary, 400); line != "" {
+				full = append(full, "  "+line)
+			}
+			if link := systemSummaryPageLink(webURL, prop.URL()); link != "" {
+				full = append(full, "  Approve or dismiss: "+link)
+			}
+		}
+		if openProposalsCount > len(db.OpenProposals) {
+			extra := openProposalsCount - len(db.OpenProposals)
+			line := fmt.Sprintf("- %s more ready for 1-click approval", countedNoun(extra, "recommendation", "recommendations"))
+			if link := systemSummaryPageLink(webURL, "/approvals"); link != "" {
+				line += ": " + link
+			}
+			full = append(full, line)
+		}
+	}
+
 	if len(waiting) > 0 {
 		full = append(full, "", "Waiting on you:")
 		for _, item := range waiting {
@@ -1420,7 +1470,7 @@ func renderSystemSummaryFacts(db systemSummaryDBData, ext systemSummaryExternalD
 				full = append(full, "  Next step: "+item.NextStep)
 			}
 		}
-	} else {
+	} else if len(db.OpenProposals) == 0 {
 		full = append(full, "", "Nothing needs your attention.")
 	}
 
@@ -1432,8 +1482,9 @@ const defaultSystemSummaryTaskInstructions = `Write a calm, plain-English period
 
 Goals:
 - Start with 1 to 2 short sentences confirming whether the servers are healthy and whether scheduled checks (such as the database restore drill, weekly maintenance, and uploads backup) succeeded.
-- Briefly summarize anything notable from the summary period (incidents, warnings, or what the triage agent handled quietly). Skip raw token counts, internal IDs, PR numbers, and security jargon like GHSA IDs unless they matter to a decision.
-- If anything is waiting on the owner, list each item clearly with: (1) what it is in plain English, (2) whether it is urgent or can wait, and (3) the exact next step (either the exact MMHotline URL from the facts, or one short sentence the owner can tell their laptop coding agent).
+- Lead any action items with "Recommendations ready for 1-click approval", giving each item a crisp 1-line explanation, a clear recommendation (Approve, Optional, or Dismiss), and its exact MMHotline approval URL.
+- For any remaining item under "Waiting on you" that does not have a 1-click approval link, keep it to one tiny, plain-English sentence stating what it is, whether it can wait, and the exact URL or one short sentence for the owner's laptop coding agent.
+- Briefly summarize notable period activity (incidents, warnings, or what the triage agent handled quietly). Skip raw token counts, internal plumbing notes (like sign-in limits on version checks), PR numbers, release-note dumps, and security jargon like GHSA IDs unless they change a decision.
 - If nothing needs the owner's attention, end with one reassuring line saying nothing needs action.
 - Keep it concise and easy to scan on a phone or in email.`
 
@@ -1749,6 +1800,11 @@ func (a *App) DriveSystemSummary(ctx context.Context) error {
 			a.systemSummaries.mu.Unlock()
 			a.systemSummaries.wg.Done()
 		}()
+		if sched.UseTriageAgent {
+			if _, _, prepErr := a.PrepareProposalsForSummary(runCtx, "MMHotline"); prepErr != nil && runCtx.Err() == nil && !errors.Is(prepErr, ErrConflict) {
+				fmt.Fprintf(os.Stderr, "mmhotline: could not prepare proposals before system summary: %s\n", prepErr)
+			}
+		}
 		_, _, _, genErr := a.createAndQueueSystemSummary(runCtx, slotKey, "scheduled", "MMHotline", a.Now().UTC(), periodDays, sched.UseTriageAgent, allowDefer)
 		if genErr != nil && runCtx.Err() == nil {
 			fmt.Fprintf(os.Stderr, "mmhotline: could not generate the system summary: %s\n", genErr)

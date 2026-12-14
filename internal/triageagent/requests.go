@@ -13,6 +13,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"mmhotline/internal/systemsrepository"
 )
 
 // The agent asks MMHotline for a playbook run, sends its report, or gives
@@ -42,6 +44,9 @@ const (
 	// CommitReviewRequest is the agent's decision, with its report, on a
 	// commit it reviews in a commit review run.
 	CommitReviewRequest = "commit_review"
+	// ProposeChangeRequest submits a verified 1-click proposal for an
+	// administrator to approve and apply or dismiss from MMHotline.
+	ProposeChangeRequest = "propose_change"
 )
 
 // The decisions of a CommitReviewRequest.
@@ -65,6 +70,15 @@ type AgentRequest struct {
 	// needs_a_person sends the report at its alert severity.
 	CommitID             string `json:"commit_id,omitempty"`
 	CommitReviewDecision string `json:"commit_review_decision,omitempty"`
+	// Proposal fields are on a propose_change request.
+	ProposalKey                string `json:"proposal_key,omitempty"`
+	ProposalTitle              string `json:"proposal_title,omitempty"`
+	ProposalSummary            string `json:"proposal_summary,omitempty"`
+	ProposalRecommendation     string `json:"proposal_recommendation,omitempty"`
+	ProposalFindingID          string `json:"proposal_finding_id,omitempty"`
+	ProposalBranch             string `json:"proposal_branch,omitempty"`
+	ProposalLimitNodes         string `json:"proposal_limit_nodes,omitempty"`
+	ProposalAllowOutsideWindow bool   `json:"proposal_allow_outside_window,omitempty"`
 	// AboutAlertIDs, on a report or a playbook run request, are the alerts
 	// it is about, as the prompt lists them (--about-alert-id).
 	AboutAlertIDs []string `json:"about_alert_ids,omitempty"`
@@ -81,14 +95,17 @@ var (
 	// A full Git commit ID: SHA-1, or SHA-256 in a repository that uses it.
 	commitIDPattern = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 	// An MMHotline alert ID, as the prompt lists it.
-	alertIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	alertIDPattern           = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	proposalKeyPattern       = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]{0,127}$`)
+	proposalFindingIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]{0,127}$`)
+	limitNodesPattern        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(,[A-Za-z0-9][A-Za-z0-9._-]{0,63})*$`)
 )
 
 // CheckAgentRequest refuses a request MMHotline cannot act on. The command,
 // the run's relay, and MMHotline each check it: MMHotline never trusts the run.
 func CheckAgentRequest(request AgentRequest) error {
-	if request.Kind == CommitReviewRequest && len(request.AboutAlertIDs) > 0 {
-		return errors.New("a commit review names no alerts: leave out --about-alert-id")
+	if (request.Kind == CommitReviewRequest || request.Kind == ProposeChangeRequest) && len(request.AboutAlertIDs) > 0 {
+		return errors.New("this request names no alerts: leave out --about-alert-id")
 	}
 	if err := checkAboutAlertIDs(request.AboutAlertIDs); err != nil {
 		return err
@@ -124,8 +141,49 @@ func CheckAgentRequest(request AgentRequest) error {
 			return fmt.Errorf("the decision %s must be approve or needs_a_person", shortQuote(request.CommitReviewDecision))
 		}
 		return checkMarkdownText("report", request.ReportText)
+	case ProposeChangeRequest:
+		if !proposalKeyPattern.MatchString(request.ProposalKey) {
+			return fmt.Errorf("the proposal key %s must be 1 to 128 lower-case letters, digits, dots, colons, slashes, hyphens, or underscores", shortQuote(request.ProposalKey))
+		}
+		title := strings.TrimSpace(request.ProposalTitle)
+		if title == "" || utf8.RuneCountInString(title) > 160 || strings.ContainsFunc(title, unicode.IsControl) {
+			return errors.New("the proposal title must be one line of 1 to 160 characters")
+		}
+		if err := checkMarkdownText("proposal summary", request.ProposalSummary); err != nil {
+			return err
+		}
+		switch request.ProposalRecommendation {
+		case "approve", "optional", "dismiss":
+		default:
+			return fmt.Errorf("the recommendation %s must be approve, optional, or dismiss", shortQuote(request.ProposalRecommendation))
+		}
+		if request.ProposalFindingID != "" && !proposalFindingIDPattern.MatchString(request.ProposalFindingID) {
+			return fmt.Errorf("the finding ID %s is invalid", shortQuote(request.ProposalFindingID))
+		}
+		if request.ProposalBranch == "" && request.Playbook == "" {
+			return errors.New("a proposal must specify --branch, --playbook, or both")
+		}
+		if request.ProposalBranch != "" {
+			if err := systemsrepository.CheckProposalBranchName(request.ProposalBranch); err != nil {
+				return err
+			}
+		}
+		if request.Playbook != "" {
+			if err := CheckPlaybookPath(request.Playbook); err != nil {
+				return err
+			}
+			if err := CheckInventoryName(request.Inventory); err != nil {
+				return err
+			}
+		} else if request.Inventory != "" || request.ProposalLimitNodes != "" || request.ProposalAllowOutsideWindow {
+			return errors.New("--inventory, --limit, and --allow-outside-maintenance-window require --playbook")
+		}
+		if request.ProposalLimitNodes != "" && !limitNodesPattern.MatchString(request.ProposalLimitNodes) {
+			return fmt.Errorf("the --limit value %s must be one or more comma-separated server names", shortQuote(request.ProposalLimitNodes))
+		}
+		return nil
 	}
-	return fmt.Errorf("unknown request kind %s; valid kinds: playbook_run, report, commit_review", shortQuote(request.Kind))
+	return fmt.Errorf("unknown request kind %s; valid kinds: playbook_run, report, commit_review, propose_change", shortQuote(request.Kind))
 }
 
 // checkAboutAlertIDs refuses alert IDs that are not in the form the prompt
@@ -280,6 +338,21 @@ Exit codes:
   4  the decision was refused or is invalid, or the run is ending. When
      MMHotline refused approve, decide needs_a_person and report
 `,
+	"propose-change": `usage: mmhotline triage-agent propose-change --proposal-key KEY --title TITLE --summary-file FILE [--recommendation approve|optional|dismiss] [--finding-id ID] [--branch BRANCH] [--playbook PATH --inventory NAME [--limit NODES] [--allow-outside-maintenance-window]] [--json]
+
+Submits a verified 1-click proposal for an administrator to approve and apply
+or dismiss from MMHotline. Nothing is pushed or run until an administrator
+approves the proposal.
+
+Commit proposed edits on a new local branch created from main, then pass
+--branch BRANCH. Only allowlisted files (vars.stack_software pins in
+mmx_project_settings.yml, removing unused entries in
+software_outside_the_distribution.yml, and triage_agent_notes/*) are accepted.
+
+Exit codes:
+  0  MMHotline validated and recorded the proposal
+  4  the proposal was refused or is invalid, or the run is ending
+`,
 }
 
 // aboutAlertIDHelp explains --about-alert-id in the help of report and
@@ -323,7 +396,7 @@ func RunAgentRequestCommand(action string, args []string, stdout, stderr io.Writ
 		flags.PrintDefaults()
 	}
 	request := AgentRequest{Kind: PlaybookRunRequest}
-	var reportFile, diagnosisFile string
+	var reportFile, diagnosisFile, summaryFile string
 	var about aboutAlertIDs
 	const aboutUsage = "ID of an alert this is about, as the prompt lists it; repeat once per alert"
 	switch action {
@@ -338,6 +411,19 @@ func RunAgentRequestCommand(action string, args []string, stdout, stderr io.Writ
 		flags.StringVar(&request.CommitReviewDecision, "decision", "", "approve or needs_a_person")
 		flags.StringVar(&request.AlertSeverity, "alert-severity", "", "with needs_a_person only, the report's alert severity: info, warn, or sos")
 		flags.StringVar(&reportFile, "report-file", "", "file that holds your report on the commit in Markdown, at most 64 KiB")
+	case "propose-change":
+		request.Kind = ProposeChangeRequest
+		request.ProposalRecommendation = "approve"
+		flags.StringVar(&request.ProposalKey, "proposal-key", "", "stable deduplication key, such as software_finding:codex:0.172.0")
+		flags.StringVar(&request.ProposalTitle, "title", "", "short plain-English title for the proposal")
+		flags.StringVar(&summaryFile, "summary-file", "", "file that holds a short plain-English explanation and recommendation")
+		flags.StringVar(&request.ProposalRecommendation, "recommendation", "approve", "approve, optional, or dismiss")
+		flags.StringVar(&request.ProposalFindingID, "finding-id", "", "exact finding ID from the prompt that this proposal covers")
+		flags.StringVar(&request.ProposalBranch, "branch", "", "local Git branch holding the proposed commit(s)")
+		flags.StringVar(&request.Playbook, "playbook", "", "optional existing checked-in playbook under playbooks/*.yml to run after approval")
+		flags.StringVar(&request.Inventory, "inventory", "", "inventory name when --playbook is set")
+		flags.StringVar(&request.ProposalLimitNodes, "limit", "", "optional comma-separated server names for --limit (supported for playbooks/every_server.yml)")
+		flags.BoolVar(&request.ProposalAllowOutsideWindow, "allow-outside-maintenance-window", false, "pass reboot_the_only_server_of_a_pool_outside_the_maintenance_window=true to playbooks/reboot_servers_after_updates.yml")
 	default:
 		flags.StringVar(&request.Playbook, "playbook", "", "playbook path relative to the systems repository, such as one_time_playbooks/2026-11-03_free_disk_space_on_app002.yml or playbooks/deploy.yml")
 		flags.StringVar(&request.Inventory, "inventory", "", "inventory name: NAME of an inventory file inventories/NAME.yml in the systems repository")
@@ -371,16 +457,23 @@ func RunAgentRequestCommand(action string, args []string, stdout, stderr io.Writ
 	case action == "report" && request.AlertSeverity == "":
 		return refuse(errors.New("--alert-severity is required"))
 	}
-	if action != "request-playbook-run" {
-		if reportFile == "" {
-			return refuse(errors.New("--report-file is required"))
+	switch action {
+	case "propose-change":
+		if request.ProposalKey == "" {
+			return refuse(errors.New("--proposal-key is required"))
 		}
-		text, err := readMarkdownFile("report", reportFile)
+		if strings.TrimSpace(request.ProposalTitle) == "" {
+			return refuse(errors.New("--title is required"))
+		}
+		if summaryFile == "" {
+			return refuse(errors.New("--summary-file is required"))
+		}
+		text, err := readMarkdownFile("proposal summary", summaryFile)
 		if err != nil {
 			return refuse(err)
 		}
-		request.ReportText = text
-	} else {
+		request.ProposalSummary = text
+	case "request-playbook-run":
 		if request.Playbook == "" {
 			return refuse(errors.New("--playbook is required"))
 		}
@@ -395,6 +488,15 @@ func RunAgentRequestCommand(action string, args []string, stdout, stderr io.Writ
 			return refuse(err)
 		}
 		request.Diagnosis = text
+	default:
+		if reportFile == "" {
+			return refuse(errors.New("--report-file is required"))
+		}
+		text, err := readMarkdownFile("report", reportFile)
+		if err != nil {
+			return refuse(err)
+		}
+		request.ReportText = text
 	}
 	if err := CheckAgentRequest(request); err != nil {
 		return refuse(err)

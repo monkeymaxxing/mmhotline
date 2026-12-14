@@ -30,6 +30,7 @@ type CommandRequest struct {
 	ApprovalRequests ApprovalRequestsCommandRequest `json:"approval_requests"`
 	CommitReviews    CommitReviewsCommandRequest    `json:"commit_reviews"`
 	SystemSummary    SystemSummaryCommandRequest    `json:"system_summary"`
+	Proposals        ProposalsCommandRequest        `json:"proposals"`
 }
 
 type CommandResult struct {
@@ -79,9 +80,13 @@ type CommandResult struct {
 	CommitReviews    []CommandCommitReview    `json:"commit_reviews,omitzero"`
 	CommitReview     *CommandCommitReview     `json:"commit_review,omitempty"`
 	// CommitsTheTriageAgentApproved is in commit-reviews list, newest first.
-	CommitsTheTriageAgentApproved []CommandCommitReview       `json:"commits_the_triage_agent_approved,omitzero"`
-	SystemSummary                 *CommandSystemSummaryResult `json:"system_summary,omitempty"`
-	SystemSummaryCheck            *SystemSummaryCheck         `json:"system_summary_check,omitempty"`
+	CommitsTheTriageAgentApproved []CommandCommitReview          `json:"commits_the_triage_agent_approved,omitzero"`
+	SystemSummary                 *CommandSystemSummaryResult    `json:"system_summary,omitempty"`
+	SystemSummaryCheck            *SystemSummaryCheck            `json:"system_summary_check,omitempty"`
+	OpenProposals                 []AgentProposal                `json:"open_proposals,omitzero"`
+	DecidedProposals              []AgentProposal                `json:"decided_proposals,omitzero"`
+	Proposal                      *AgentProposal                 `json:"proposal,omitempty"`
+	ProposalsPrepare              *CommandProposalsPrepareResult `json:"proposals_prepare,omitempty"`
 }
 
 // CommandHandler must only be served after checking Unix peer credentials.
@@ -149,6 +154,8 @@ func (a *App) CommandHandler() http.Handler {
 			err = a.commitReviewsCommand(r.Context(), principal, request.Action, request.CommitReviews, &result)
 		case "system-summary":
 			err = a.systemSummaryCommand(r.Context(), principal, request.Action, request.SystemSummary, &result)
+		case "proposals":
+			err = a.proposalsCommand(r.Context(), principal, request.Action, request.Proposals, &result)
 		default:
 			err = ErrNotFound
 		}
@@ -323,6 +330,53 @@ func (r CommandResult) Text() string {
 		lines = append(lines, r.SystemSummary.SystemSummary.Title, "", r.SystemSummary.SystemSummary.FullText)
 		if r.SystemSummary.URL != "" {
 			lines = append(lines, "", "Summary URL: "+r.SystemSummary.URL)
+		}
+	}
+	if len(r.OpenProposals) > 0 {
+		lines = append(lines, "Open proposals:")
+		for _, prop := range r.OpenProposals {
+			line := fmt.Sprintf("- %s [%s | %s] %s", prop.ID, prop.Status, prop.Recommendation, prop.Title)
+			if link := systemSummaryPageLink(r.WebURL, prop.URL()); link != "" {
+				line += " " + link
+			}
+			lines = append(lines, line)
+		}
+	}
+	if len(r.DecidedProposals) > 0 {
+		lines = append(lines, "Recent proposals:")
+		for _, prop := range r.DecidedProposals {
+			lines = append(lines, fmt.Sprintf("- %s [%s] %s", prop.ID, prop.Status, prop.Title))
+		}
+	}
+	if p := r.Proposal; p != nil {
+		lines = append(lines,
+			"Proposal: "+p.ID,
+			"Title: "+p.Title,
+			"Status: "+p.StateLabel(),
+			"Recommendation: "+p.RecommendationLabel(),
+			"Proposal key: "+p.ProposalKey,
+		)
+		if p.FindingID != "" {
+			lines = append(lines, "Finding ID: "+p.FindingID)
+		}
+		if link := systemSummaryPageLink(r.WebURL, p.URL()); link != "" {
+			lines = append(lines, "URL: "+link)
+		}
+		if p.Playbook != "" {
+			lines = append(lines, fmt.Sprintf("Playbook: %s (inventory: %s)", p.Playbook, p.Inventory))
+			if p.LimitNodes != "" {
+				lines = append(lines, "Limit: "+p.LimitNodes)
+			}
+		}
+		lines = append(lines, "", "Summary:", p.Summary)
+		if p.Diff != "" {
+			lines = append(lines, "", "Diff:", p.Diff)
+		}
+		if p.ApplyError != "" {
+			lines = append(lines, "", "Apply error:", p.ApplyError)
+		}
+		if p.ApplyOutput != "" {
+			lines = append(lines, "", "Playbook output:", p.ApplyOutput)
 		}
 	}
 	lines = append(lines, r.Message)

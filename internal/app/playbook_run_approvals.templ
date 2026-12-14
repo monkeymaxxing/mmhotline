@@ -12,7 +12,7 @@ import (
 // calm all-clear box replaces an empty queue), while keeping every live
 // section id in the page so refresh.js updates them without a reload.
 templ approvalsPageBody(frame pageFrame, data approvalsPageData) {
-	{{ nothingWaiting := len(data.Commits) == 0 && len(data.Waiting) == 0 && len(data.Warned) == 0 }}
+	{{ nothingWaiting := len(data.Commits) == 0 && len(data.Waiting) == 0 && len(data.Warned) == 0 && len(data.OpenProposals) == 0 }}
 	<section
 		id="approvals-all-clear"
 		data-live
@@ -28,6 +28,7 @@ templ approvalsPageBody(frame pageFrame, data approvalsPageData) {
 			<p class="say">Nothing is waiting for approval.</p>
 		}
 	</section>
+	@recommendedProposalsList(frame, data.OpenProposals)
 	@commitReviewsList(frame, data.Commits)
 	<section
 		id="open-approvals"
@@ -118,6 +119,7 @@ templ approvalsPageBody(frame pageFrame, data approvalsPageData) {
 		}
 	</section>
 	@commitsTheTriageAgentApproved(frame, data.ApprovedByTheTriageAgent)
+	@decidedProposalsList(frame, data.DecidedProposals)
 }
 
 // forTheSOS ends a line about an approval request with the SOS the request

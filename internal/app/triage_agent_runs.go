@@ -124,14 +124,14 @@ func testRunPurpose(purpose string) bool {
 // givesWayToTriageSessions tells the runs that MMHotline starts by itself
 // and stops for a triage session: incidents come first.
 func givesWayToTriageSessions(purpose string) bool {
-	return purpose == "software_review" || purpose == "commit_review" || purpose == "weekly_report" || signInCheckPurpose(purpose)
+	return purpose == "software_review" || purpose == "commit_review" || purpose == "weekly_report" || purpose == "proposal_prep" || signInCheckPurpose(purpose)
 }
 
 // inSystemsRepository tells the triage agent's runs that work on the team's
 // servers, in its copy of the systems repository, from the setup tests. Their
 // reports reach people; a setup test's report is only recorded.
 func inSystemsRepository(purpose string) bool {
-	return purpose == "triage_session" || purpose == "software_review" || purpose == "commit_review"
+	return purpose == "triage_session" || purpose == "software_review" || purpose == "commit_review" || purpose == "proposal_prep"
 }
 
 // runEndCause is what ended a triage agent run: triage_agent_runs.end_cause,
@@ -306,7 +306,10 @@ func (a *App) InitializeTriageAgent(ctx context.Context, runSocketPath, reviewRu
 		if _, err = tx.ExecContext(ctx, `UPDATE triage_agent_runs SET state='failed',ended_at=?,failure_reason=?,end_cause=? WHERE state='running'`, a.Now().Unix(), triageRunCutByRestart, runCutByMMHotlineRestart); err != nil {
 			return err
 		}
-		return failApprovedPlaybookRunsCutByRestart(ctx, tx, a.Now().UTC())
+		if err = failApprovedPlaybookRunsCutByRestart(ctx, tx, a.Now().UTC()); err != nil {
+			return err
+		}
+		return failApplyingProposalsCutByRestart(ctx, tx, a.Now().UTC())
 	}); err != nil {
 		return err
 	}
@@ -558,6 +561,10 @@ func (a *App) startTriageAgentRun(ctx context.Context, purpose, startedBy string
 		run.timeLimit = time.AfterFunc(systemSummaryRunTimeLimit, func() {
 			a.finishTriageAgentRun(run, triageagent.Event{Event: "failed", Reason: fmt.Sprintf("The system summary run did not finish within %s.", systemSummaryRunTimeLimit)})
 		})
+	case purpose == "proposal_prep":
+		run.timeLimit = time.AfterFunc(proposalPrepRunTimeLimit, func() {
+			a.finishTriageAgentRun(run, triageagent.Event{Event: "failed", Reason: fmt.Sprintf("Proposal preparation did not finish within %s.", proposalPrepRunTimeLimit)})
+		})
 	}
 	a.triageAgent.mu.Unlock()
 	go a.readTriageAgentRun(run)
@@ -724,7 +731,7 @@ func (a *App) readTriageAgentRun(run *triageAgentActiveRun) {
 			}
 		// Answered here, in the run's reader, so MMHotline's copy handles one
 		// bundle of the agent's commits at a time, the final event's included.
-		case "playbook_run_requested", "report", "commit_review":
+		case "playbook_run_requested", "report", "commit_review", "propose_change":
 			// The review agent's run has no relay; a request from it went
 			// around the relay, and a review must never reach people.
 			if reviewAgentPurpose(run.purpose) {
@@ -786,7 +793,7 @@ func (a *App) finishTriageAgentRun(run *triageAgentActiveRun, event triageagent.
 	// are saved first: when MMHotline stops while they wait for the copy's
 	// lock, the next run after the restart handles them.
 	base := run.request.SystemsRepositoryBaseCommitID
-	received := base != "" && len(event.AgentCommitsBundle) > 0
+	received := base != "" && len(event.AgentCommitsBundle) > 0 && run.purpose != "proposal_prep"
 	var commits systemsrepository.ReceivedAgentCommits
 	var commitsErr error
 	var savedCommits string
@@ -831,6 +838,8 @@ func (a *App) finishTriageAgentRun(run *triageAgentActiveRun, event triageagent.
 			event.Reason = signInCheckStoppedForTriageSession
 		} else if run.purpose == "weekly_report" {
 			event.Reason = systemSummaryStoppedForTriageSession
+		} else if run.purpose == "proposal_prep" {
+			event.Reason = proposalPrepStoppedForTriageSession
 		}
 		if run.purpose == "commit_review" {
 			event.Reason = commitReviewStoppedForTriageSession
@@ -988,4 +997,5 @@ func (a *App) CloseTriageAgent() {
 		<-run.done
 	}
 	a.systemSummaries.wg.Wait()
+	a.proposals.wg.Wait()
 }

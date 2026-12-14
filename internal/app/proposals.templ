@@ -1,0 +1,237 @@
+package app
+
+import "strconv"
+
+// recommendedProposalsList is the Approvals page's section of 1-click
+// proposals prepared by the triage agent. Stays hidden when empty so live
+// refresh can populate it without cluttering a quiet page.
+templ recommendedProposalsList(frame pageFrame, proposals []AgentProposal) {
+	<section
+		id="agent-proposals"
+		data-live
+		if len(proposals) > 0 {
+			class="panel warn"
+		} else {
+			hidden
+		}
+	>
+		if len(proposals) > 0 {
+			<div class="panel-head">
+				<h2>Recommended changes</h2>
+				<span class="tag warn">{ len(proposals) } ready</span>
+			</div>
+			<ul class="items">
+				for _, proposal := range proposals {
+					<li>
+						<div class="what">
+							<a class="title" href={ proposal.URL() }>{ proposal.Title }</a>
+							<span class="faint small">{ proposal.RecommendationLabel() } · { proposal.StateLabel() } · prepared at { frame.Clock(proposal.CreatedAt) }, { frame.RelativeTime(proposal.CreatedAt) }</span>
+						</div>
+						<div class="do">
+							<a class="btn primary" href={ proposal.URL() }>Review</a>
+						</div>
+					</li>
+				}
+			</ul>
+			<p class="panel-foot">Open a recommendation to review the verified diff or maintenance playbook, then approve and apply or dismiss it. Only an administrator may approve or dismiss a proposal.</p>
+		}
+	</section>
+}
+
+// decidedProposalsList shows recent applied, dismissed, or failed proposals
+// quietly at the bottom of the Approvals page.
+templ decidedProposalsList(frame pageFrame, proposals []AgentProposal) {
+	<section
+		id="decided-agent-proposals"
+		data-live
+		if len(proposals) > 0 {
+			class="panel quiet"
+		} else {
+			hidden
+		}
+	>
+		if len(proposals) > 0 {
+			<div class="panel-head">
+				<h2>Recent recommendations</h2>
+			</div>
+			<ul class="items">
+				for _, proposal := range proposals {
+					<li>
+						<div class="what">
+							<a href={ proposal.URL() }>{ proposal.Title }</a>
+							<span class="faint small">Prepared at { frame.Clock(proposal.CreatedAt) }</span>
+						</div>
+						<span class={ "tag " + proposal.Tone() }>{ proposal.StateLabel() }</span>
+					</li>
+				}
+			</ul>
+		}
+	</section>
+}
+
+templ proposalPageHeading(frame pageFrame, proposal AgentProposal) {
+	<div class="approval-head">
+		<p class="crumbs"><a href="/dashboard">Dashboard</a> / <a href="/approvals">Approvals</a> / Recommendation</p>
+		<div id="proposal-state" data-live class="tags">
+			<span class={ "tag " + proposal.Tone() }>{ proposal.StateLabel() }</span>
+			<span class="tag nodot">{ proposal.RecommendationLabel() }</span>
+		</div>
+		<h1>{ proposal.Title }</h1>
+		<p class="meta">Prepared by the triage agent at { frame.Clock(proposal.CreatedAt) }, { frame.RelativeTime(proposal.CreatedAt) }.</p>
+	</div>
+}
+
+templ proposalPageBody(frame pageFrame, data proposalPageData) {
+	if data.Error != "" {
+		<p class="form-error" role="alert">{ capitalize(data.Error) }</p>
+	}
+	{{ proposal := data.Proposal }}
+	if proposal.Open() {
+		<section id="proposal-decision" data-live class="decide warn approval" aria-label="Your decision">
+			<div class="say">
+				<strong>
+					if proposal.CommitID != "" && proposal.Playbook != "" {
+						Approving pushes the verified commit to your systems repository and runs the follow-up playbook.
+					} else if proposal.CommitID != "" {
+						Approving pushes the verified commit to your systems repository.
+					} else {
+						Approving runs the maintenance playbook below on your servers.
+					}
+				</strong>
+				<p class="muted">MMHotline verified every changed file and upstream checksum against its allowlist before recording this proposal. Dismissing suppresses this item from nagging in future summaries.</p>
+			</div>
+			<div class="do">
+				if data.IsAdministrator {
+					<form method="post" action={ proposal.URL() + "/approve" }>
+						<input type="hidden" name="csrf" value={ data.CSRF }/>
+						<button class="btn primary big block">Approve &amp; Apply</button>
+					</form>
+					<form method="post" action={ proposal.URL() + "/dismiss" } class="refuse">
+						<input type="hidden" name="csrf" value={ data.CSRF }/>
+						<input name="reason" maxlength={ strconv.Itoa(maxProposalDismissReasonCharacters) } aria-label="Reason for dismissing (optional)" placeholder="Reason for dismissing (optional)"/>
+						<button class="btn">Dismiss</button>
+					</form>
+				} else {
+					<p class="faint small">Only an administrator may approve or dismiss a recommended change.</p>
+				}
+			</div>
+		</section>
+	} else {
+		<section id="proposal-decision" data-live class="panel" aria-label="What happened">
+			<div class="panel-head">
+				<h2>{ proposal.StateLabel() }</h2>
+				if !proposal.AppliedAt.IsZero() {
+					<span class="faint small">{ frame.Clock(proposal.AppliedAt) }</span>
+				} else if !proposal.DecidedAt.IsZero() {
+					<span class="faint small">{ frame.Clock(proposal.DecidedAt) }</span>
+				}
+			</div>
+			<div class="panel-body">
+				if proposal.DecidedByName != "" && !proposal.DecidedAt.IsZero() {
+					if proposal.Status == proposalStatusDismissed {
+						if proposal.DismissReason != "" {
+							<p>Dismissed by { proposal.DecidedByName } at { frame.Clock(proposal.DecidedAt) }: { proposal.DismissReason }</p>
+						} else {
+							<p>Dismissed by { proposal.DecidedByName } at { frame.Clock(proposal.DecidedAt) }.</p>
+						}
+					} else if proposal.Status != proposalStatusSuperseded {
+						<p>Approved by { proposal.DecidedByName } at { frame.Clock(proposal.DecidedAt) }.</p>
+					}
+				}
+				if proposal.AppliedCommitID != "" {
+					<p>Pushed commit <code>{ proposal.AppliedCommitID }</code>.</p>
+				}
+				if proposal.ApplyError != "" {
+					<div class="result">{ proposal.ApplyError }</div>
+				}
+				if proposal.ApplyOutput != "" {
+					<details class="more" open?={ proposal.Status == proposalStatusFailed }>
+						<summary>Playbook run output</summary>
+						<div class="body">
+							<pre>{ proposal.ApplyOutput }</pre>
+						</div>
+					</details>
+				}
+			</div>
+		</section>
+	}
+	<section class="panel">
+		<div class="panel-head">
+			<h2>Summary and recommendation</h2>
+		</div>
+		<div class="panel-body">
+			<pre>{ proposal.Summary }</pre>
+		</div>
+	</section>
+	if proposal.Playbook != "" {
+		<section class="panel">
+			<div class="panel-head">
+				<h2>Follow-up playbook</h2>
+			</div>
+			<div class="panel-body">
+				<dl class="kv">
+					<dt>Playbook</dt>
+					<dd><code>{ proposal.Playbook }</code></dd>
+					<dt>Inventory</dt>
+					<dd><code>{ proposal.Inventory }</code></dd>
+					if proposal.LimitNodes != "" {
+						<dt>Server limit</dt>
+						<dd><code>{ proposal.LimitNodes }</code></dd>
+					}
+					if proposal.AllowOutsideMaintenanceWindow {
+						<dt>Maintenance window</dt>
+						<dd>Allows rebooting outside the maintenance window</dd>
+					}
+				</dl>
+			</div>
+		</section>
+	}
+	if proposal.CommitID != "" {
+		<section class="panel">
+			<div class="panel-head">
+				<h2>Verified diff</h2>
+				<span class="faint small">Commit { proposal.ShortCommitID() }</span>
+			</div>
+			<div class="panel-body">
+				if len(proposal.ChangedPaths) > 0 {
+					<ul>
+						for _, p := range proposal.ChangedPaths {
+							<li><code>{ p }</code></li>
+						}
+					</ul>
+				}
+				if proposal.DiffTruncated {
+					<p class="small muted">MMHotline shows the first 128 KiB of the diff here.</p>
+				}
+				<pre>{ proposal.Diff }</pre>
+			</div>
+		</section>
+	}
+	<details class="more">
+		<summary>Identifiers</summary>
+		<div class="body">
+			<dl class="kv">
+				<dt>Proposal ID</dt>
+				<dd><code>{ proposal.ID }</code></dd>
+				<dt>Proposal key</dt>
+				<dd><code>{ proposal.ProposalKey }</code></dd>
+				if proposal.FindingID != "" {
+					<dt>Finding ID</dt>
+					<dd><code>{ proposal.FindingID }</code></dd>
+				}
+				if proposal.BaseCommitID != "" {
+					<dt>Base commit</dt>
+					<dd><code>{ proposal.BaseCommitID }</code></dd>
+				}
+				if proposal.CommitID != "" {
+					<dt>Frozen commit</dt>
+					<dd><code>{ proposal.CommitID }</code></dd>
+				}
+				if proposal.PlaybookSHA256 != "" {
+					<dt>Playbook SHA-256</dt>
+					<dd><code>{ proposal.PlaybookSHA256 }</code></dd>
+				}
+			</dl>
+		</div>
+	</details>
+}

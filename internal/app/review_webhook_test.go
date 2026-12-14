@@ -489,6 +489,7 @@ func TestUpgradeFormat6To7PreservesReviewAgentAppliedPart(t *testing.T) {
 		DROP TABLE review_webhook_setup;
 		DROP TABLE weekly_report_checks;
 		DROP TABLE weekly_reports;
+		DROP TABLE agent_proposals;
 		ALTER TABLE contact_methods DROP COLUMN receive_weekly_report;
 		ALTER TABLE deliveries DROP COLUMN weekly_report_id;
 		PRAGMA user_version=6;

@@ -286,7 +286,7 @@ MMHotline can publish an optional status page for your customers. Cloudflare
 serves the page from a storage bucket ([Cloudflare R2](https://www.cloudflare.com/developer-platform/products/r2/)) in your own Cloudflare
 account, so the page stays up when your servers are down.
 
-### A quiet periodic check-in
+### A quiet periodic check-in and 1-click recommendations
 
 A quiet system is easy to forget until something goes wrong. The optional
 `system_summary` section in the settings file sends one calm wrap-up on the
@@ -295,10 +295,16 @@ through whichever non-voice contact methods each person chooses (Pushover
 silently with no sound, email, Slack, Telegram, or an outgoing webhook; never
 phone calls). MMHotline gathers verified facts about server health, scheduled
 checks such as database restore drills, alerts from the summary period, and
-anything waiting on a person, then asks the triage agent to write a
-plain-English brief with clear next steps (falling back to MMHotline's facts
-summary if the agent is unavailable or turned off for summaries). Every summary
-and its underlying facts are kept at `/summaries`.
+anything waiting on a person. Before a scheduled summary goes out, the triage
+agent can prepare verified 1-click proposals for safe routine maintenance (such
+as pinned software updates under `vars.stack_software`, cleaning unused entries
+in `software_outside_the_distribution.yml`, or allowlisted maintenance
+playbooks), so an administrator can click **Approve & Apply** or **Dismiss**
+straight from `/approvals/proposals/{id}` without opening a laptop. MMHotline
+then asks the triage agent to write a plain-English brief with those links and
+clear next steps (falling back to MMHotline's facts summary if the agent is
+unavailable or turned off for summaries). Every summary and its underlying
+facts are kept at `/summaries`.
 
 ### Ruthlessly simple
 
