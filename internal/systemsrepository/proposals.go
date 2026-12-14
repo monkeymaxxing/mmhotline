@@ -413,16 +413,6 @@ func ApplyProposalCommit(
 			_, _ = runGit(ctx, directory, nil, "worktree", "remove", "--force", tmpWorktree)
 		}()
 
-		if _, err := runGit(ctx, tmpWorktree, nil, "merge", "--squash", expectedCommitID); err != nil {
-			return fmt.Errorf("could not merge the proposal cleanly onto %s: %w", branch, err)
-		}
-		stagedStatus, err := runGit(ctx, tmpWorktree, nil, "diff", "--cached", "--name-only")
-		if err != nil {
-			return err
-		}
-		if strings.TrimSpace(stagedStatus) == "" {
-			return errors.New("the proposed changes are already on " + branch)
-		}
 		env := mergeIdentity
 		if strings.TrimSpace(authorName) != "" && strings.TrimSpace(authorEmail) != "" {
 			env = []string{
@@ -431,6 +421,16 @@ func ApplyProposalCommit(
 				"GIT_COMMITTER_NAME=MMHotline",
 				"GIT_COMMITTER_EMAIL=mmhotline@localhost",
 			}
+		}
+		if _, err := runGit(ctx, tmpWorktree, env, "merge", "--squash", expectedCommitID); err != nil {
+			return fmt.Errorf("could not merge the proposal cleanly onto %s: %w", branch, err)
+		}
+		stagedStatus, err := runGit(ctx, tmpWorktree, nil, "diff", "--cached", "--name-only")
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(stagedStatus) == "" {
+			return errors.New("the proposed changes are already on " + branch)
 		}
 		if _, err := runGit(ctx, tmpWorktree, env, "commit", "--no-gpg-sign", "-m", commitMessage); err != nil {
 			return fmt.Errorf("commit the merged proposal: %w", err)
