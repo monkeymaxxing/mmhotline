@@ -4,8 +4,8 @@ This page lists every key of the settings file,
 `/etc/mmhotline/mmhotline_settings.yml`: its type, its allowed values, and
 what `mmhotline settings check` says when a value is wrong. A **section** is
 a key that holds other keys, such as `people` or `triage_agent`. A **part**
-is a group of keys that `settings apply` applies together and reports on
-one line, such as `people: applied.`. To edit, check, and apply the file
+is a group of keys that `settings apply` applies together and reports
+under `Applied:` or `Failed:`, such as `people  applied.`. To edit, check, and apply the file
 step by step, see [Change the settings](../how-to/change-the-settings.md).
 Each key below links to the how-to page that sets it up and shows its
 example.
@@ -70,7 +70,7 @@ The settings file /etc/mmhotline/mmhotline_settings.yml has no problems.
 | Unknown keys | Refused, so a typo never passes silently. |
 | Required keys | Every top-level key without "optional" below is required. Inside a section that is present, every key is required unless its table says optional. |
 | Defaults | None, except `triage_agent.warn_waits_for_the_agent_minutes` (15), `triage_agent.send_a_message_when_the_agent_starts_looking` (`false`), `triage_agent.most_runs_in_24_hours` (50), `system_summary` (`every_days: 7`, `weekday: 1`, `hour: 9`, `minute: 0`, `use_triage_agent: true`), `review_webhook.timeout_seconds` (15), and an action kind that `action_kinds` leaves out, which needs a person ([rules_for_running_agent_playbooks](#rules_for_running_agent_playbooks)). Reason: the person or agent who writes the file states every required setting, while optional fields with sensible defaults keep older files working and concise. |
-| Optional sections | Leaving out an optional section, such as `status_page`, turns its feature off. `settings apply` then reports the part as `not set up, because the settings file leaves it out.` |
+| Optional sections | Leaving out an optional section, such as `status_page`, turns its feature off. `settings apply` and `settings show` list omitted optional parts together on one summary line: `Not set up (left out of the settings file, N): ...` |
 | First line | When the first line is a comment, the pages and `settings show` print it next to the file's path. Use it to say how the file is changed, such as `# Managed by MMX from mmhotline_settings.yml in the systems repository`. |
 | Secrets | Values marked secret below never appear in a problem, a page, a log, or command output. A YAML syntax error names only its line. |
 
@@ -140,7 +140,9 @@ A key path shows each list item by its position from 0, such as
 | `status_page` | Optional | [status_page](#status_page) |
 | `system_summary` | Optional | [system_summary](#system_summary) |
 
-`settings apply` applies the parts in this order, one line each:
+`settings apply` applies the parts in this order (and groups text output
+with `Failed:` first, then `Applied:`, and omitted optional sections and
+unchanged parts summarized at the end):
 the four server and sign-in keys together, `team_name`,
 `fleet_view_command`, `people`, `on_call_schedule`,
 `rules_for_running_agent_playbooks`,

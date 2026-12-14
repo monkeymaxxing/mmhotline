@@ -262,14 +262,14 @@ credential used for the run from the coding agent's output.
 
 Leaving a part's section out of the file, such as `status_page` or a
 sending service, applies as "not set up", and MMHotline records that as
-the part's setting. `settings apply` and `settings show` then say
-`not set up, because the settings file leaves it out.` in place of an
-applied time, and a later first setup that fails says
-`It stays not set up, as before.` in place of "The earlier setting,
-applied at ..., stays." The JSON marks such a part with
-`left_out_of_the_settings_file`. Reason: `sending-services list` says
-such a service is "not set up", and two commands must not disagree about
-the same service in a team's first hour.
+the part's setting. `settings apply` and `settings show` collapse applied
+omitted parts into one summary line, `Not set up (left out of the settings
+file, N): ...`, rather than printing one line per omitted part, and a later
+first setup that fails says `It stays not set up, as before.` under
+`Failed:` in place of "The earlier setting, applied at ..., stays." The
+JSON marks such a part with `left_out_of_the_settings_file`. Reason:
+`sending-services list` says such a service is "not set up", and two
+commands must not disagree about the same service in a team's first hour.
 
 ### Notes on a part's outcome
 

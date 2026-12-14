@@ -60,7 +60,7 @@ chosen time without changing the schedule.
    lists contact methods that are not failing; it does not prove the phone
    sounds.
 
-From the server, `sudo mmhotline schedules show` ends with the same:
+From the server, `sudo mmhotline schedules show` starts with the same:
 
 ```text
 On call now: Barbara Example (barbara@example.com). Backup now: everyone else available: Carlos Example (carlos@example.com). The person who took on-call is contacted first.

@@ -153,8 +153,10 @@ says how MMHotline matches each task to a kind.
    **Check:** among its lines:
 
    ```text
-   rules_for_running_agent_playbooks: applied.
-   services_whose_changes_a_person_must_approve: applied.
+   Applied:
+     rules_for_running_agent_playbooks              applied.
+     services_whose_changes_a_person_must_approve   applied.
+   ...
    Every part of the settings file is applied.
    ```
 
@@ -164,17 +166,19 @@ says how MMHotline matches each task to a kind.
    sudo mmhotline agent-playbook-rules show --inventory production
    ```
 
-   **Check:** one line for the service list and one line for each kind,
-   with its rule and when it changed:
+   **Check:** one line for the service list and an aligned table for each
+   inventory, with each action kind and its rule:
 
    ```text
    Services whose changes a person must approve, on every inventory: lab-database.service; changed by the settings file /etc/mmhotline/mmhotline_settings.yml at 2026-11-15T08:39:15Z.
-   Rules for running the agent's playbooks on inventory production:
-   Start or restart a service (start_or_restart_a_service): Act, then report (act_then_report); changed by the settings file /etc/mmhotline/mmhotline_settings.yml at 2026-11-15T08:39:15Z.
-   ...
-   Reboot a server (reboot_a_server): Get permission, then act (1 approval) (get_permission_then_act); changed by the settings file /etc/mmhotline/mmhotline_settings.yml at 2026-11-15T08:39:15Z.
-   ...
-   Unrecognized task (unrecognized_task): Get permission, then act (1 approval) (get_permission_then_act); changed by the settings file /etc/mmhotline/mmhotline_settings.yml at 2026-11-15T08:39:15Z.
+
+   Inventory production:
+     Action kind                   Rule
+     Start or restart a service    Act, then report
+     ...
+     Reboot a server               Get permission, then act (1 approval)
+     ...
+     Unrecognized task             Get permission, then act (1 approval)
    ```
 
    Every member can read the same on the page **Rules for running the

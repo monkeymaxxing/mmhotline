@@ -75,14 +75,17 @@ Then apply it:
 sudo mmhotline settings apply
 ```
 
-**Check:** it says `on_call_schedule: applied.`, and
-`sudo mmhotline schedules show` prints the code, its test cases, and who
-is on call now:
+**Check:** it says `on_call_schedule  applied.` under `Applied:`, and
+`sudo mmhotline schedules show` starts with who is on call now, followed
+by the active schedule's code and test cases:
 
 ```text
-Test at local time 2026-11-21T10:00: expected primary carlos@example.com; backup not checked.
-Test at local time 2026-11-23T10:00: expected primary barbara@example.com; backup not checked.
 On call now: Carlos Example (carlos@example.com). Backup now: everyone else available: Barbara Example (barbara@example.com).
+
+Active schedule:
+  ...
+  Test at local time 2026-11-21T10:00: expected primary carlos@example.com; backup not checked.
+  Test at local time 2026-11-23T10:00: expected primary barbara@example.com; backup not checked.
 ```
 
 In MMHotline, **On call** lists the **Coming shifts**, and its folded

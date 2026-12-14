@@ -804,7 +804,7 @@ with the archive and `SHA256SUMS` copied from the build machine:
    with the file's own administrator in place of both people. Then
    `sudo mmhotline schedules preview --settings-file /etc/mmhotline/mmhotline_settings.yml`
    lists shifts and ends with `Schedule preview complete. Nothing was saved.`,
-   and `sudo mmhotline settings apply` prints `on_call_schedule: applied.`
+   and `sudo mmhotline settings apply` prints `on_call_schedule  applied.` under `Applied:`.
    Reason: the custom schedule's child process loads its own seccomp
    filter, which only the installed unit's system call filter can block;
    the Go tests run the child outside systemd. On 2026-11-15 a unit

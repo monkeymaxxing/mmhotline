@@ -103,8 +103,9 @@ a call rings through Do Not Disturb.
    **Check:** among the lines it prints are:
 
    ```text
-   sending_services.twilio: applied.
-     sending_services.twilio: Next step: Add your own phone number under Contact methods, then download the MMHotline contact card and test Do Not Disturb.
+   Applied:
+     sending_services.twilio  applied.
+       sending_services.twilio: Next step: Add your own phone number under Contact methods, then download the MMHotline contact card and test Do Not Disturb.
    ```
 
    MMHotline checked with Twilio that the number belongs to the account

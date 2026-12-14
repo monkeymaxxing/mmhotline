@@ -153,12 +153,12 @@ then shows the whole history. Part of its output:
 
 ```text
 Action history:
-  2026-11-15T00:05:03Z Opened: SOS incident opened: myapp does not answer on app01. By: Monitoring.
-  2026-11-15T00:05:03Z Contacting: Contacting Carlos Example (on call). By: MMHotline.
-  2026-11-15T00:06:03Z Escalated: Contacting Barbara Example (backup). By: MMHotline.
-  2026-11-15T00:06:03Z Contacting: Contacting Barbara Example (backup). By: MMHotline.
-  2026-11-15T00:06:15Z Claimed: Claimed by Barbara Example, who acknowledged the alert in Pushover. By: Barbara Example.
-  2026-11-15T00:06:37Z Resolved: Resolved by Monitoring. By: Monitoring.
+  2026-11-15T00:05:03Z Opened (By: Monitoring): SOS incident opened: myapp does not answer on app01.
+  2026-11-15T00:05:03Z Contacting (By: MMHotline): Contacting Carlos Example (on call).
+  2026-11-15T00:06:03Z Escalated (By: MMHotline): Contacting Barbara Example (backup).
+  2026-11-15T00:06:03Z Contacting (By: MMHotline): Contacting Barbara Example (backup).
+  2026-11-15T00:06:15Z Claimed (By: Barbara Example): Claimed by Barbara Example, who acknowledged the alert in Pushover.
+  2026-11-15T00:06:37Z Resolved (By: Monitoring): Resolved by Monitoring.
 ```
 
 The same history is on the incident's page in the browser.

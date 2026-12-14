@@ -108,8 +108,9 @@ test that an emergency alert wakes them, also in silent mode.
    **Check:** among the lines it prints are:
 
    ```text
-   sending_services.pushover: applied.
-     sending_services.pushover: Next step: Add your own Pushover user key under Contact methods. Saving the Pushover contact method sends a quiet test notification.
+   Applied:
+     sending_services.pushover  applied.
+       sending_services.pushover: Next step: Add your own Pushover user key under Contact methods. Saving the Pushover contact method sends a quiet test notification.
    ```
 
    MMHotline checked the token with Pushover, and saved the application's
@@ -316,7 +317,7 @@ contact method stays.
    sudo mmhotline settings set-secret sending_services.pushover.application_token --apply
    ```
 
-   **Check:** the line says `sending_services.pushover: applied.`
+   **Check:** `sending_services.pushover  applied.` appears under `Applied:`.
 3. Send yourself a test with **Send test**, or
    `sudo mmhotline contact-methods send-test --contact-method-id ID`, and
    check that it arrives from the new application.

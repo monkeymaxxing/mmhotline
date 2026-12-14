@@ -111,9 +111,9 @@ server, and turn on the tool's **check-ins**.
 
    ```text
    Alert source Monitoring (monitoring) is active.
-   Intake URL: http://10.20.0.1:8484/alert-intake/monitoring
-   Check-in URL: http://10.20.0.1:8484/check-in/monitoring
-   No check-in has arrived yet. MMHotline starts watching for missing check-ins when the first check-in arrives.
+     Intake URL: http://10.20.0.1:8484/alert-intake/monitoring
+     Check-in URL: http://10.20.0.1:8484/check-in/monitoring
+     No check-in has arrived yet. MMHotline starts watching for missing check-ins when the first check-in arrives.
    ...
    Alert intake address: http://10.20.0.1:8484
    ```

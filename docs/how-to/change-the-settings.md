@@ -154,16 +154,20 @@ only one secret.
    ```
 
    MMHotline applies the file in parts, such as `people` and
-   `on_call_schedule`, and prints one line for each part you
-   changed, which says `applied.`. One last line counts the parts you did
-   not change, such as `4 parts unchanged.` For the change above, the
+   `on_call_schedule`, and groups the output with failures first, then
+   `Applied:`, then summary lines for omitted optional sections and
+   unchanged parts, such as `4 parts unchanged.` For the change above, the
    output looks like this:
 
    ```text
    Settings file: /etc/mmhotline/mmhotline_settings.yml
    Settings file first comment line: Written by hand with sudoedit. Apply a change with sudo mmhotline settings apply.
-   on_call_schedule: applied.
+
+   Applied:
+     on_call_schedule  applied.
+
    4 parts unchanged.
+
    Every part of the settings file is applied.
    ```
 
@@ -184,7 +188,8 @@ only one secret.
    step 4, such as:
 
    ```text
-   on_call_schedule: applied at 2026-11-15T03:58:24Z.
+   Applied:
+     on_call_schedule  applied at 2026-11-15T03:58:24Z.
    ```
 
    `settings show` reads what MMHotline applied, not the file, so it shows
@@ -235,7 +240,9 @@ A part that did not apply keeps its earlier setting, and the other parts
 still apply. The line says why:
 
 ```text
-sending_services.pushover: did not apply: Checked with Pushover: Pushover answered HTTP 400: application token is invalid. The earlier setting, applied at 2026-11-15T03:54:04Z, stays.
+Failed:
+  sending_services.pushover: did not apply: Checked with Pushover: Pushover answered HTTP 400: application token is invalid. The earlier setting, applied at 2026-11-15T03:54:04Z, stays.
+
 1 part did not apply and keeps its earlier setting: sending_services.pushover.
 ```
 
@@ -302,8 +309,9 @@ under their part, such as the next step after a sending service applies
 for the first time:
 
 ```text
-sending_services.pushover: applied at 2026-11-15T03:54:04Z.
-  sending_services.pushover: Next step: Add your own Pushover user key under Contact methods. Saving the Pushover contact method sends a quiet test notification.
+Applied:
+  sending_services.pushover  applied at 2026-11-15T03:54:04Z.
+    sending_services.pushover: Next step: Add your own Pushover user key under Contact methods. Saving the Pushover contact method sends a quiet test notification.
 ```
 
 ### MMHotline restarted

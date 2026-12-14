@@ -142,11 +142,12 @@ schedule in the settings file, preview the schedule, and apply both.
    **Check:** among the lines it prints are:
 
    ```text
-   people: applied.
-   on_call_schedule: applied.
+   Applied:
+     people            applied.
+     on_call_schedule  applied.
    ```
 
-   Then `sudo mmhotline schedules show` ends with who an SOS wakes now:
+   Then `sudo mmhotline schedules show` starts with who an SOS wakes now:
 
    ```text
    On call now: Carlos Example (carlos@example.com). Backup now: everyone else available: Barbara Example (barbara@example.com), Dana Example (dana@example.com).

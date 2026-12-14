@@ -5548,10 +5548,13 @@ explains what an approval does now:
 The amber box holds **Approve and run** and **Refuse**, with a field for
 the person's refusal reason. The amber box also has a line on the triage
 agent's response to a refusal. A warned run's box says when MMHotline runs
-the playbook without further action, with **Stop**. Once the approval
-request or warned run is
-decided, stopped, or run, the box shows each decision and the result, and
-offers no actions. The request's page shows what MMHotline judged:
+the playbook without further action, with **Stop**. Once the approval request or warned run is decided, stopped, or run, the
+box shows each decision and the result, and offers no actions. When the
+result includes MMX playbook run output (`Playbook run output:`), the
+result block shows the prose summary and splits the output into a
+collapsible **Playbook run output** `<pre>` block that preserves line
+breaks, expanded by default when the run failed or could not run and
+collapsed when it succeeded. The request's page shows what MMHotline judged:
 
 - the playbook's path and text at the judged commit, subject to the saved-text limit;
 - the playbook's node tasks as `mmx explain` listed them: each task's node,

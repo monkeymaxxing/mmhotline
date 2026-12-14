@@ -135,8 +135,8 @@ an API key that stopped working.
    MMHotline runs the setup test with the new credential before it saves
    it.
 
-   **Check:** the agent's line ends in `applied.`, such as
-   `triage_agent.coding_agent, triage_agent.credential_type, triage_agent.credential, triage_agent.credential_expires_on, triage_agent.model, triage_agent.reasoning_effort: applied.`
+   **Check:** the agent's line under `Applied:` ends in `applied.`, such as
+   `triage_agent.coding_agent, triage_agent.credential_type, triage_agent.credential, triage_agent.credential_expires_on, triage_agent.model, triage_agent.reasoning_effort  applied.`
    For a token, `sudo mmhotline triage-agent show` prints a new
    `Subscription token expires at:` one year later, and the reminders start
    again.

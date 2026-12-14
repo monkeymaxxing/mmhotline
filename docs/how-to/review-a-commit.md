@@ -115,10 +115,11 @@ explains the check.
    **Check:** among its lines:
 
    ```text
-   systems_repository_commits.trusted_commits: applied.
-   triage_agent.commit_signing_public_key, systems_repository_commits.trusted_commit_signing_public_keys: applied.
-   systems_repository_commits.commits_without_a_trusted_signature_are_approved_by, systems_repository_commits.paths_only_a_person_may_approve: applied.
-     systems_repository_commits.commits_without_a_trusted_signature_are_approved_by: The triage agent reviews each commit no trusted key signed and approves an ordinary change; a person reviews the triage agent's own commits outside its folders, and every commit that changes a path of systems_repository_commits.paths_only_a_person_may_approve.
+   Applied:
+     systems_repository_commits.trusted_commits  applied.
+     triage_agent.commit_signing_public_key, systems_repository_commits.trusted_commit_signing_public_keys  applied.
+     systems_repository_commits.commits_without_a_trusted_signature_are_approved_by, systems_repository_commits.paths_only_a_person_may_approve  applied.
+       systems_repository_commits.commits_without_a_trusted_signature_are_approved_by: The triage agent reviews each commit no trusted key signed and approves an ordinary change; a person reviews the triage agent's own commits outside its folders, and every commit that changes a path of systems_repository_commits.paths_only_a_person_may_approve.
    ```
 
    MMHotline uses only the applied keys and setting.
@@ -135,6 +136,7 @@ explains the check.
    **Check:** it exits 0 and says:
 
    ```text
+   Verdict: TRUSTED (every commit through a4fce95 passed the check or was reviewed).
    Checked commit a4fce954720b97d948bdb9f80640cbc5ee5ede5e.
    Trusted through commit a4fce954720b97d948bdb9f80640cbc5ee5ede5e: every commit through it passed the check or a person reviewed it.
    ```
@@ -157,8 +159,10 @@ sudo mmhotline commit-reviews trust-through --commit-id 542076eb7fada68b9ab0785a
 **Check:** it exits 0 and says:
 
 ```text
+Verdict: TRUSTED (every commit through 542076e passed the check or was reviewed).
 Checked commit 542076eb7fada68b9ab0785ad3adb41f20d98fde.
 Trusted through commit 542076eb7fada68b9ab0785ad3adb41f20d98fde: every commit through it passed the check or a person reviewed it.
+
 Marked every commit through 542076e trusted, and 1 commit that waited for review as reviewed.
 ```
 
@@ -269,12 +273,16 @@ commit waits; the job applies only through the commit named on the
 `Trusted through commit` line:
 
 ```text
+Verdict: REVIEW NEEDED (1 commit waiting for review).
 Checked commit 5c281a5cc65bb8cb9a6ecbe9d2e4f8bd524453c1.
 Trusted through commit a4fce954720b97d948bdb9f80640cbc5ee5ede5e: every commit through it passed the check or a person reviewed it.
+
+Waiting for review:
 Commit 5c281a5cc65bb8cb9a6ecbe9d2e4f8bd524453c1, which no key the team trusts signed.
-Author: Git host <noreply@githost.example>. Commit date: 2026-11-15T08:51:26Z. Found by MMHotline: 2026-11-15T08:51:26Z.
-Message: Merge pull request 7: add a disk check playbook
-Waits for review at https://ops.example.com/approvals/commits/5c281a5cc65bb8cb9a6ecbe9d2e4f8bd524453c1.
+  Author: Git host <noreply@githost.example>. Commit date: 2026-11-15T08:51:26Z. Found by MMHotline: 2026-11-15T08:51:26Z.
+  Message: Merge pull request 7: add a disk check playbook
+  Waits for review at https://ops.example.com/approvals/commits/5c281a5cc65bb8cb9a6ecbe9d2e4f8bd524453c1.
+
 1 commit waits for a person's review at https://ops.example.com/approvals.
 ```
 

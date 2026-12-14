@@ -72,8 +72,9 @@ Email does not wake anyone: use [Pushover](connect-pushover.md) or
    **Check:** among the lines it prints are:
 
    ```text
-   sending_services.mail_server: applied.
-     sending_services.mail_server: Next step: Add your own email address under Contact methods. Saving the contact method sends a test message.
+   Applied:
+     sending_services.mail_server  applied.
+       sending_services.mail_server: Next step: Add your own email address under Contact methods. Saving the contact method sends a test message.
    ```
 
    MMHotline connected to the mail server, checked its encryption and
@@ -115,8 +116,10 @@ Email does not wake anyone: use [Pushover](connect-pushover.md) or
    queued:
 
    ```text
-   Contact method type: email. Sends to: barbara@example.com. Alert severities: sos,warn.
-   Send while unavailable or muted: true. Last test message: queued (queued at 2026-11-15T05:41:53Z).
+     Contact method type: email. Sends to: barbara@example.com. Alert severities: sos,warn.
+     Send while unavailable or muted: true. System summaries: true.
+     Last test message: queued (queued at 2026-11-15T05:41:53Z).
+
    Contact method saved. A test message for the contact method is queued. Inspect the last test result to check delivery.
    ```
 

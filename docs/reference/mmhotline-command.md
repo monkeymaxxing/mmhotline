@@ -26,8 +26,11 @@ that systemd, SSH, or the triage agent run take none.
 | `--json` | Print one JSON object instead of sentences |
 | `--help` | Show the command's flags. It needs no running service |
 
-- `mmhotline --help` lists every command group. `mmhotline GROUP --help`
-  lists the actions of one group, such as `mmhotline schedules --help`.
+- `mmhotline --help` lists every command group under five topic headings
+  (`Incidents, alerts & approvals`, `Triage & review agents`, `On-call,
+  people & notifications`, `Server setup & configuration`, and `Inside a
+  triage agent run only`). `mmhotline GROUP --help` lists the actions of
+  one group, such as `mmhotline schedules --help`.
 - Flags come after the action: `mmhotline schedules show --json`.
 - Never put a secret in an argument: other users on the server can read
   a program's arguments. The flags that take a secret read it from a file
@@ -51,12 +54,18 @@ file's `web_url`. Optional fields and empty lists may be absent unless an
 entry says "present also when empty". Times are RFC 3339 UTC strings, such
 as `2026-11-15T08:51:06Z`. Successful JSON goes to standard output.
 
-**Text output** replaces every control character except the line feed and
-the tab with the replacement character `�` (U+FFFD). Reason: alert
+**Text output and terminal styling.** Before writing any text, MMHotline
+replaces every control character except the line feed and the tab with the replacement character `�` (U+FFFD). Reason: alert
 titles, alert messages, and the triage agent's text come from other people
 and programs, and a terminal acts on escape sequences in them, which can
 rewrite earlier lines, set the window title, or write to the clipboard.
-`--json` keeps the original characters, escaped, such as `\u001b`.
+
+After sanitizing control characters, MMHotline adds ANSI styling only to
+its own structural headings, verdicts, and status labels when standard
+output is a terminal (TTY). Styling turns off automatically when output is
+piped or redirected, when `NO_COLOR` is set, or when `TERM=dumb`. `--json`
+prints plain JSON with no ANSI styling and keeps the original characters,
+escaped, such as `\u001b`.
 
 **Exit codes**, unless an entry says otherwise:
 
@@ -358,8 +367,12 @@ sudo mmhotline settings apply
 ```
 
 ```text
-people: did not apply: Dana Example owns 1 claimed incident(s). Resolve the claimed incidents or have someone take over the claimed incidents before removing the person. The earlier setting, applied at 2026-11-15T06:17:42Z, stays.
-on_call_schedule: applied.
+Failed:
+  people: did not apply: Dana Example owns 1 claimed incident(s). Resolve the claimed incidents or have someone take over the claimed incidents before removing the person. The earlier setting, applied at 2026-11-15T06:17:42Z, stays.
+
+Applied:
+  on_call_schedule  applied.
+
 1 part did not apply and keeps its earlier setting: people.
 ```
 
@@ -396,8 +409,8 @@ apply and each thing that can go differently.
 
 **The output** starts with `Settings file:` and the path, and
 `Settings file first comment line:` when the file starts with a comment.
-Then comes **one line for each part**, in the order they apply, people
-before the schedule that names them:
+MMHotline applies the parts in this order, people before the schedule
+that names them:
 
 1. `web_url, web_listen_address, alert_intake_listen_address, cloudflare_access`
 2. `team_name`
@@ -431,23 +444,33 @@ before the schedule that names them:
 30. `mmhotline_down_alarm`
 31. `status_page`
 
-Each line ends in one of these. Text output counts the parts that did
-not change on one last line, such as `12 parts unchanged.`, and prints a
-line for an unchanged part only when it has a note under it. `--json` lists
-every part, with the state `unchanged`.
+Text output groups parts by outcome, with failures first so problems are
+visible without scrolling:
 
-- `applied.`
-- `not set up, because the settings file leaves it out.`
-- `did not apply:`, the reason, then when the earlier setting applied:
-  `The earlier setting, applied at 2026-11-15T03:54:04Z, stays.`, or
+- `Problems:` when the file has static-check problems (nothing applies).
+- `Failed:` for parts that did not apply, each as
+  `PART: did not apply: REASON.` followed by what stays:
+  `The earlier setting, applied at 2026-11-15T03:54:04Z, stays.`,
   `It stays not set up, as before.`, or
   `No value has ever applied for the settings file part, so the part is not set.`
+- `Not applied yet:` (in `settings show`) for parts that have never
+  applied, in aligned columns (`PART  not applied yet.`).
+- `Applied:` for applied parts in aligned columns (`PART  applied.` in
+  `apply`, `PART  applied at TIME.` in `show`), and for any unchanged part
+  that carries a note (`PART  unchanged.`).
+- At the end, omitted optional parts are collapsed into one summary line,
+  `Not set up (left out of the settings file, N): PART1, PART2.`, and
+  unchanged parts without notes are counted on one line, such as
+  `12 parts unchanged.` `--json` still lists every part in apply order,
+  with its state (`applied`, `unchanged`, `failed`, or `never_applied`).
 
 The last line is `Every part of the settings file is applied.`, or
 `1 part did not apply and keeps its earlier setting:` and the parts.
 
-**Notes** come on the lines under a part, indented by two spaces. A note
-never makes the command fail. They have three sources:
+**Notes** come on the lines under their part, indented under the part
+(4 spaces under `Failed:`, `Not applied yet:`, or `Applied:`, and 2 spaces
+under the omitted-parts summary line). A note never makes the command fail.
+They have three sources:
 
 - **The static check's notes,** under the part their key path belongs to,
   also when the part is unchanged. MMHotline saves them from the last
@@ -457,8 +480,9 @@ never makes the command fail. They have three sources:
   the note starts with `Next step:`:
 
   ```text
-  sending_services.mail_server: applied.
-    sending_services.mail_server: Next step: Add your own email address under Contact methods. Saving the contact method sends a test message.
+  Applied:
+    sending_services.mail_server  applied.
+      sending_services.mail_server: Next step: Add your own email address under Contact methods. Saving the contact method sends a test message.
   ```
 
 - **Hosts listed automatically,** under `triage_agent.listed_hosts`, only
@@ -668,13 +692,16 @@ sudo mmhotline settings show
 ```
 
 ```text
-on_call_schedule: applied at 2026-11-15T03:58:24Z.
+Applied:
+  on_call_schedule  applied at 2026-11-15T03:58:24Z.
 ```
 
-That is one line of the output, as
+That is one entry of the output, as
 [Change the settings](../how-to/change-the-settings.md) shows it. The
-whole output starts with these lines, then has one line for each part, in
-the order of [`settings apply`](#mmhotline-settings-apply):
+whole output starts with these lines, then groups parts by outcome as
+[`settings apply`](#mmhotline-settings-apply) does (`Failed:`,
+`Not applied yet:`, `Applied:`, and the collapsed
+`Not set up (left out of the settings file, N): ...` summary line):
 
 ```text
 Settings file: /etc/mmhotline/mmhotline_settings.yml
@@ -721,7 +748,7 @@ The `--json` result of `settings apply` and `settings show`. It has
 | `settings_file.parts[].state` | `applied`, `unchanged` (apply only), `failed`, or `never_applied` (show only) |
 | `settings_file.parts[].applied_at` | When the setting in effect applied. Absent when none ever did |
 | `settings_file.parts[].failure_reason`, `settings_file.parts[].failed_at` | Why and when the latest attempt failed; only with `failed` |
-| `settings_file.parts[].left_out_of_the_settings_file` | `true` when the setting in effect is the section left out of the file, so the part is not set up; with `failed`, that is the setting that stays. The text then says `not set up, because the settings file leaves it out.` or `It stays not set up, as before.` in place of a time |
+| `settings_file.parts[].left_out_of_the_settings_file` | `true` when the setting in effect is the section left out of the file, so the part is not set up; with `failed`, that is the setting that stays. Text output collapses applied omitted parts into `Not set up (left out of the settings file, N): ...`, and a failed omitted part says `It stays not set up, as before.` |
 | `settings_file.parts[].notes` | The notes under the part, each with `key_path` and `note`. Absent when there are none |
 
 ## mmhotline people list
@@ -877,19 +904,41 @@ sudo mmhotline triage-agent show
 ```
 
 ```text
-Triage agent sandbox installed: true.
-Triage agent: Claude Code with a subscription token, model opus, reasoning effort high (coding_agent claude_code, credential_type subscription_token, model opus, reasoning_effort high), set up by the settings file /etc/mmhotline/mmhotline_settings.yml at 2026-11-15T08:51:06Z.
-Sign-in to Claude Code: works; last checked at 2026-11-15T08:51:06Z.
-Subscription token expires at: 2027-11-15T08:51:06Z
-Internet access: listed_hosts_only
-Listed host: api.anthropic.com:443; listed because: Claude Code's model API.
-Listed host: api.osv.dev:443; listed because: OSV.dev's API.
-Listed host: raw.githubusercontent.com:443; listed because: CISA's list of known exploited vulnerabilities, from CISA's copy on GitHub.
-Setup test bbd54461c72208a751219d09b0050026: passed; run state: finished; purpose: setup_test; coding agent: claude_code; credential type: subscription_token.
-...
-Runs that count toward the run limit in the last 24 hours: 0 of 50.
-Scheduled software review: off; set by the settings file /etc/mmhotline/mmhotline_settings.yml at 2026-11-15T08:51:06Z.
+Status & setup:
+  Triage agent: Claude Code with a subscription token, model opus, reasoning effort high (coding_agent claude_code, credential_type subscription_token, model opus, reasoning_effort high), set up by the settings file /etc/mmhotline/mmhotline_settings.yml at 2026-11-15T08:51:06Z.
+  Sign-in to Claude Code: works; last checked at 2026-11-15T08:51:06Z.
+  Subscription token expires at: 2027-11-15T08:51:06Z
+  Triage agent sandbox installed: true.
+  Setup test bbd54461c72208a751219d09b0050026: passed; run state: finished; purpose: setup_test; coding agent: claude_code; credential type: subscription_token.
+    Coding agent session ID: ...
+    Started by the settings file /etc/mmhotline/mmhotline_settings.yml at 2026-11-15T08:51:03Z.
+    Ended at: 2026-11-15T08:51:06Z
+    Steps: 3 (use --json for all steps).
+    Answer: MMHotline triage agent test passed.
+
+Network & hosts:
+  Internet access: listed_hosts_only
+  Listed host: api.anthropic.com:443; listed because: Claude Code's model API.
+  Listed host: api.osv.dev:443; listed because: OSV.dev's API.
+  Listed host: raw.githubusercontent.com:443; listed because: CISA's list of known exploited vulnerabilities, from CISA's copy on GitHub.
+  Recent proxy connections: 3 allowed, 0 refused (use --json for all 3).
+
+Limits:
+  Runs that count toward the run limit in the last 24 hours: 0 of 50.
+
+Reviews & auto-update:
+  Scheduled software review: off; set by the settings file /etc/mmhotline/mmhotline_settings.yml at 2026-11-15T08:51:06Z.
+  A software review runs only when an administrator runs sudo mmhotline triage-agent run-software-review.
 ```
+
+Text output groups the view into sections (`Status & setup:`,
+`Network & hosts:`, `Limits:`, and `Reviews & auto-update:`). Passing
+setup tests collapse intermediate steps into a single count line
+(`Steps: N (use --json for all steps).`), while failing setup tests show
+the last 5 steps (capped at 8 lines each). Under `Network & hosts:`,
+recent proxy connections are summarized by allowed/refused counts,
+listing at most the 5 most recent refused connections; `--json` keeps all
+setup-test steps and all recent connections.
 
 [Set up the triage agent](../how-to/set-up-the-triage-agent.md) sets it up
 and reads this output;
@@ -1070,7 +1119,9 @@ uses it.
 
 - **Flags:** the common flags.
 - **Returns once the run has started,** without waiting for the review,
-  which takes minutes.
+  which takes minutes. Text output leads with
+  `Started triage agent run ID.` followed by the `triage-agent show`
+  sections.
 - **Counts as a review:** the next scheduled one is due one interval after
   it started.
 - **Refused** while another triage agent run is active: "A triage agent
@@ -1078,12 +1129,12 @@ uses it.
   review after the agent's current step.
 - The review uses the team's task in `scheduled_software_review_task.md`
   in the systems repository. A task file that is missing, empty, or over
-  64 KiB ends the review at once as failed; `show` prints the reason as
-  `Software review failure reason:`.
-- **What one review costs:** wait until `show` prints
-  `Software review ended at:`, then read `latest_software_review` in
-  `show --json`: `cost_in_us_dollars` when the coding agent reports it,
-  and the token counts.
+  64 KiB ends the review at once as failed; `show` prints the reason
+  under `Latest software review` as `Failure reason:`.
+- **What one review costs:** wait until `show` prints `Ended at:` under
+  `Latest software review`, then read `Reports:` / `Usage:` or
+  `latest_software_review` in `show --json`: `cost_in_us_dollars` when the
+  coding agent reports it, and the token counts.
 - The review's reports reach people as alerts; `show` prints how many it
   sent at each alert severity.
 - **JSON:** the fields of `triage-agent show`, and `triage_agent_run_id`,
@@ -1106,6 +1157,10 @@ sudo mmhotline triage-agent run-auto-update
   releases inside `min_release_age_hours`, and versions that were previously
   rolled back. Only touches `vars.stack_software.codex` in
   `mmx_project_settings.yml` and runs `playbooks/update_coding_agent.yml`.
+- **Output:** text output leads with (and prints only) the auto-update's
+  own result (`Coding agent auto-update ID (PROGRAM): STATUS ...`, with
+  indented `Detail:` and `Error:` lines when present) rather than the full
+  `triage-agent show` view.
 - **JSON:** includes `coding_agent_auto_update` with the run's status,
   versions, commit IDs, detail, and any error message, alongside `triage_agent`.
 
@@ -1405,11 +1460,17 @@ sudo mmhotline review-agent show
 ```
 
 ```text
-Triage agent sandbox installed: true.
-Review agent: Codex with an API key, model gpt-6-astra, reasoning effort high (coding_agent codex, credential_type api_key, model gpt-6-astra, reasoning_effort high), set up by the settings file /etc/mmhotline/mmhotline_settings.yml at 2026-11-15T08:55:26Z.
-Sign-in to Codex: works; last checked at 2026-11-15T08:55:26Z.
+Status & setup:
+  Review agent: Codex with an API key, model gpt-6-astra, reasoning effort high (coding_agent codex, credential_type api_key, model gpt-6-astra, reasoning_effort high), set up by the settings file /etc/mmhotline/mmhotline_settings.yml at 2026-11-15T08:55:26Z.
+  Sign-in to Codex: works; last checked at 2026-11-15T08:55:26Z.
+  Triage agent sandbox installed: true.
+
 Setup test 17916abc6746d58900e9d6953b6202d4: passed; run state: finished; purpose: review_agent_setup_test; coding agent: codex; credential type: api_key.
-...
+  Coding agent session ID: ...
+  Started by the settings file /etc/mmhotline/mmhotline_settings.yml at 2026-11-15T08:55:15Z.
+  Ended at: 2026-11-15T08:55:26Z
+  Steps: 2 (use --json for all steps).
+  Answer: MMHotline review agent test passed.
 ```
 
 [Set up the triage agent](../how-to/set-up-the-triage-agent.md#add-the-review-agent)
@@ -1463,13 +1524,21 @@ sudo mmhotline agent-playbook-rules show --inventory production
 
 ```text
 Services whose changes a person must approve, on every inventory: lab-database.service; changed by the settings file /etc/mmhotline/mmhotline_settings.yml at 2026-11-15T08:39:15Z.
-Rules for running the agent's playbooks on inventory production:
-Start or restart a service (start_or_restart_a_service): Act, then report (act_then_report); changed by the settings file /etc/mmhotline/mmhotline_settings.yml at 2026-11-15T08:39:15Z.
-...
-Reboot a server (reboot_a_server): Get permission, then act (1 approval) (get_permission_then_act); changed by the settings file /etc/mmhotline/mmhotline_settings.yml at 2026-11-15T08:39:15Z.
-...
+
+Inventory production:
+  Action kind                   Rule
+  Start or restart a service    Act, then report
+  ...
+  Reboot a server               Get permission, then act (1 approval)
+  ...
+
 The rules for running the agent's playbooks and the services whose changes a person must approve are set in /etc/mmhotline/mmhotline_settings.yml, in rules_for_running_agent_playbooks and services_whose_changes_a_person_must_approve.
 ```
+
+Each inventory prints an aligned table of action kinds and rules (without
+raw slugs or per-row settings timestamps), followed by an aligned
+`Listed playbooks:` table when the inventory lists playbooks by name.
+`--json` keeps the raw slugs and change metadata.
 
 [Decide what the triage agent may do](../how-to/decide-what-the-triage-agent-may-do.md)
 sets the rules. The
@@ -1513,7 +1582,7 @@ chosen.
 | `agent_playbook_rules[].listed_playbooks` | The playbooks listed by name under the inventory's `playbooks` in the settings file, in name order; an empty list when none |
 | `listed_playbooks[].playbook_name` | NAME of `playbooks/NAME.yml` |
 | `listed_playbooks[].rule`, `.rule_title`, `.warning_wait_minutes`, `.approvals_needed`, `.changed_at`, `.changed_by` | As in `action_kinds` |
-| `listed_playbooks[].its_approval_also_approves_in_the_same_session` | The listed playbooks its approval also approves once in the same triage session; absent when none. The text adds "its approval also approves in the same session: every_server, destroy_replaced_servers" after the rule |
+| `listed_playbooks[].its_approval_also_approves_in_the_same_session` | The listed playbooks its approval also approves once in the same triage session; absent when none. The text adds "; also approves in the same session: every_server, destroy_replaced_servers" after the rule |
 | `listed_playbooks[].starts_a_server_replacement` | `true` when a run of the playbook starts a server replacement, during which an SOS of the session waits longer; absent otherwise |
 
 ## mmhotline agent-playbook-rules check-whether-a-playbook-needs-a-person
@@ -1533,7 +1602,7 @@ Checked playbooks/stop_lab_database.yml in the inventory “production” at com
 Node tasks, as mmx explain listed them, with their kinds of action:
   stop/task_1 on web1: systemd_service; Unrecognized task
 Rules for the playbook's kinds of action on the inventory “production”:
-  Unrecognized task (unrecognized_task): Get permission, then act (1 approval) (get_permission_then_act); changed by the settings file /etc/mmhotline/mmhotline_settings.yml at 2026-11-15T08:39:15Z.
+  Unrecognized task: Get permission, then act (1 approval).
 Tasks on services whose changes a person must approve:
   stop/task_1 (systemd_service) stops lab-database.service on web1, which is on the list of services whose changes a person must approve
   An administrator changes the list in services_whose_changes_a_person_must_approve in MMHotline's settings file.
@@ -1611,9 +1680,13 @@ Pushover application token (nothing shows as you paste):
 Saved sending_services.pushover.application_token in /etc/mmhotline/mmhotline_settings.yml.
 The settings file /etc/mmhotline/mmhotline_settings.yml has no problems.
 Settings file: /etc/mmhotline/mmhotline_settings.yml
-sending_services.pushover: applied.
-  sending_services.pushover: Next step: Add your own Pushover user key under Contact methods. Saving the Pushover contact method sends a quiet test notification.
+
+Applied:
+  sending_services.pushover  applied.
+    sending_services.pushover: Next step: Add your own Pushover user key under Contact methods. Saving the Pushover contact method sends a quiet test notification.
+
 26 parts unchanged.
+
 Every part of the settings file is applied.
 Your sign-in email address: barbara@example.com
 Copy your user key from the top of pushover.net after you sign in, labelled "Your User Key". It is not the application's token.
@@ -1676,9 +1749,11 @@ sudo mmhotline contact-methods list --sign-in-email-address barbara@example.com
 ```
 
 ```text
-Contact method fe9d9b2757973d600bf0142391667e35 belongs to barbara@example.com.
-Contact method type: email. Sends to: barbara@example.com. Alert severities: sos,warn.
-Send while unavailable or muted: true. Last test message: accepted (queued at 2026-11-15T05:41:53Z).
+Contact method fe9d9b2757973d600bf0142391667e35 belongs to barbara@example.com:
+  Contact method type: email. Sends to: barbara@example.com. Alert severities: sos,warn.
+  Send while unavailable or muted: true. System summaries: true.
+  Last test message: accepted (queued at 2026-11-15T05:41:53Z).
+
 Listed 1 contact method.
 ```
 
@@ -1731,9 +1806,11 @@ sudo mmhotline contact-methods add --sign-in-email-address barbara@example.com \
 ```
 
 ```text
-Contact method fe9d9b2757973d600bf0142391667e35 belongs to barbara@example.com.
-Contact method type: email. Sends to: barbara@example.com. Alert severities: info,sos,warn.
-Send while unavailable or muted: true. Last test message: queued (queued at 2026-11-15T05:41:53Z).
+Contact method fe9d9b2757973d600bf0142391667e35 belongs to barbara@example.com:
+  Contact method type: email. Sends to: barbara@example.com. Alert severities: info,sos,warn.
+  Send while unavailable or muted: true. System summaries: true.
+  Last test message: queued (queued at 2026-11-15T05:41:53Z).
+
 Contact method saved. A test message for the contact method is queued. Inspect the last test result to check delivery.
 ```
 
@@ -1821,10 +1898,12 @@ sudo mmhotline contact-methods send-test --contact-method-id 2c35b3af0c71bc6da2e
 ```
 
 ```text
-Contact method 2c35b3af0c71bc6da2ea6e1c9cd3ce59 belongs to barbara@example.com.
-Contact method type: pushover_notification. Sends to: FakePushoverPersonalUserKey001. Alert severities: sos,warn.
-Send while unavailable or muted: false. Last test message: queued (queued at 2026-11-15T05:08:44Z).
-Emergency test: not yet acknowledged. Run `sudo mmhotline incidents send-test-sos --sign-in-email-address barbara@example.com` to check that an SOS wakes this phone.
+Contact method 2c35b3af0c71bc6da2ea6e1c9cd3ce59 belongs to barbara@example.com:
+  Contact method type: pushover_notification. Sends to: FakePushoverPersonalUserKey001. Alert severities: sos,warn.
+  Send while unavailable or muted: false. System summaries: true.
+  Last test message: queued (queued at 2026-11-15T05:08:44Z).
+  Emergency test: not yet acknowledged. Run `sudo mmhotline incidents send-test-sos --sign-in-email-address barbara@example.com` to check that an SOS wakes this phone.
+
 Test message queued; inspect the last test result for delivery.
 ```
 
@@ -1846,9 +1925,9 @@ sudo mmhotline alert-sources list
 
 ```text
 Alert source Monitoring (monitoring) is active.
-Intake URL: http://10.20.0.1:8484/alert-intake/monitoring
-Check-in URL: http://10.20.0.1:8484/check-in/monitoring
-No check-in has arrived yet. MMHotline starts watching for missing check-ins when the first check-in arrives.
+  Intake URL: http://10.20.0.1:8484/alert-intake/monitoring
+  Check-in URL: http://10.20.0.1:8484/check-in/monitoring
+  No check-in has arrived yet. MMHotline starts watching for missing check-ins when the first check-in arrives.
 ...
 Alert intake address: http://10.20.0.1:8484
 ```
@@ -1912,14 +1991,23 @@ sudo mmhotline schedules show
 ```
 
 ```text
-Active schedule type: weekly_rotation. Schedule revision: 2.
-Time to claim before MMHotline escalates: 5 minutes. Each escalation step waits this long for a claim before the next escalation step starts.
-Saved weekly_rotation schedule in America/New_York. Handoff: 09:00; weekday: 1 (Sunday is 0); first start date: 2026-11-02. Backup option: everyone_available; fixed backup: no one scheduled.
-Rotation position 1: barbara@example.com.
-Rotation position 2: carlos@example.com.
 On call now: Carlos Example (carlos@example.com). Backup now: everyone else available: Barbara Example (barbara@example.com).
+
+Active schedule:
+  Active schedule type: weekly_rotation. Schedule revision: 2.
+  Time to claim before MMHotline escalates: 5 minutes. Each escalation step waits this long for a claim before the next escalation step starts.
+  Saved weekly_rotation schedule in America/New_York. Handoff: 09:00; weekday: 1 (Sunday is 0); first start date: 2026-11-02. Backup option: everyone_available; fixed backup: no one scheduled.
+  Rotation position 1: barbara@example.com.
+  Rotation position 2: carlos@example.com.
+
 Listed the saved schedule, set in /etc/mmhotline/mmhotline_settings.yml, in on_call_schedule.
 ```
+
+`On call now:` appears first, followed by `Active schedule:` with its
+indented details. Any inactive saved schedules are collapsed under
+`Other saved schedules (inactive; use --json for full details):` as
+`SCHEDULE_TYPE (TIME_ZONE)` rather than printing inactive schedule
+details or Starlark code; `--json` keeps every saved schedule in full.
 
 [Set up people and the on-call schedule](../how-to/set-up-people-and-the-on-call-schedule.md)
 sets the schedule; [Be away or take over on call](../how-to/be-away-or-take-over-on-call.md)
@@ -2475,19 +2563,27 @@ history, and its newest 100 alerts.
 sudo mmhotline incidents show --incident-id acc896d49ce5b2ef40cd2c944da4f08f
 ```
 
-The output starts with the lines of `incidents list`, then adds one line
-each for the message and the triage session, then:
+The output starts with the lines of `incidents list`, then adds the
+triage session (when present) and the message (separated by blank lines),
+then:
 
 ```text
 Action history:
-  2026-10-28T01:01:03Z Opened: SOS incident opened: Nightly backup of db001 failed. By: Backups.
-  2026-10-28T01:01:03Z Contacting: Contacting Barbara Example (only team member). By: MMHotline.
+  2026-10-28T01:01:03Z Opened (By: Backups): SOS incident opened: Nightly backup of db001 failed.
+  2026-10-28T01:01:03Z Contacting (By: MMHotline): Contacting Barbara Example (only team member).
+
 Related alerts, newest first:
   2026-10-28T01:01:03Z SOS 02692794cbcd552987b12e1bbe245467: Nightly backup of db001 failed (SOS incident cd1eec890f8a52f59c04f3f6982767a2)
 ```
 
-A claim or resolve with a note ends with the note, such as
-`Resolved: Resolved by Barbara Example. Note from Barbara Example: “This was a test.” By: Barbara Example.`
+Each history entry puts `(By: ...)` on the event header line before any
+body. A claim or resolve with a note ends with the note, such as
+`2026-10-28T01:05:00Z Resolved (By: Barbara Example): Resolved by Barbara Example. Note from Barbara Example: “This was a test.”`.
+Multi-line entries and entries containing playbook run output put the
+header on its own line, indent the summary below, and print any
+`Playbook run output:` indented and tail-capped at 40 lines (showing
+`[... N earlier lines omitted; use --json for the full output ...]` when
+longer); `--json` keeps the full text.
 [Handle an incident](../how-to/handle-an-incident.md) uses it.
 
 | Flag | Meaning |
@@ -2721,7 +2817,9 @@ sudo mmhotline alerts list --severity warn
 
 That is the first line of one alert. Each alert has a line with its
 received time, severity, ID, and title, then a line with its alert source
-and page, then its message. A warn with folded repeats adds a line such as
+and page, then a preview of its message capped at 3 lines (and 240
+characters per line), with a pointer to the web page or `--json` for the
+full message when truncated. A warn with folded repeats adds a line such as
 `Repeated 4999 more times within the hour, and not delivered again. The latest repeat's title: node-17: CVE-2026-1234 in openssh 9.6`. The list ends with a line such as
 `Listed 1 alert, newest first.`
 [Back up and restore the database](../how-to/back-up-and-restore-the-database.md#restore)
@@ -2803,10 +2901,14 @@ sudo mmhotline triage-sessions show --triage-session-id 89fda90d8160696485d427a1
 ```text
 Triage session 89fda90d8160696485d427a1d654db1c: Waiting: the triage agent is not running. MMHotline resumes the triage agent when another alert or the result of a playbook run arrives.
 Started at 2026-11-15T08:56:16Z. Alerts: 2. Runs: 2. SOS incidents: none.
+
 Alerts, oldest first:
   2026-11-15T08:56:15Z Warning ecbc50fea74cc1b695d8ec8028355a67: lab-web.service on web1 is not running; sent in run b52fc544df25dfe3d85c77343caee088
   2026-11-15T08:58:28Z Warning dc0af42deeb7f2f68967254e5bf19676: lab-web.service on web1 is still not running; sent in run 8a3b1687b4e4087ff040ad6987ae1dc2
+
 SOS incidents:
+  (none)
+
 Runs, oldest first:
   Run b52fc544df25dfe3d85c77343caee088: finished. Started at 2026-11-15T08:56:16Z, ended 2026-11-15T08:57:10Z. Cost in US dollars: 0.233324
     2026-11-15T08:56:19Z command: cat triage_agent_rules.md; echo ----; cat AGENTS.md; ls -la; ...
@@ -2817,8 +2919,10 @@ Runs, oldest first:
 | `--triage-session-id ID` | Required |
 | Common flags | As above |
 
-Each run shows its latest 50 steps, as the incident page does; the coding
-agent's session files keep the whole transcript.
+Each run shows its latest 50 steps, as the incident page does; in text
+output, long step bodies are capped at 25 lines with a pointer to
+`--json` for the full step. The coding agent's session files keep the
+whole transcript.
 
 **JSON fields:** `message`, `web_url`, and `triage_session`, with the
 fields of [`triage-sessions list`](#mmhotline-triage-sessions-list) and:
@@ -2867,17 +2971,28 @@ sudo mmhotline approval-requests show --approval-request-id e63b3c6fe869617623da
 
 ```text
 Playbook run e63b3c6fe869617623da0ebcb22d1fba: one_time_playbooks/2026-11-15_install_security_fixes_brotli_openssl_expat_apt_sasl_on_web1.yml in the inventory “production”. Refused. Asked at 2026-11-15T09:16:02Z.
+Status: Refused.
 Rule: Get permission, then act (1 approval). Commit: cc72003b1e209a56dd79d94ca48972db9d58ba69.
 SOS incident: f9a143aca619c1e2a0d8a555e9f04548
 Kinds of action in the playbook: Check only, Unrecognized task.
+
+Barbara Example refused the playbook run at 2026-11-15T09:18:10Z. Reason: Wait for the maintenance window.
+
 What the playbook can change on each server, as listed by mmx explain:
   install_security_fixes_on_web1/task_1 on web1: assert (core), ready
 ...
 ```
 
-After those lines come the triage session, "Why the triage agent asks"
-with the agent's diagnosis, the playbook's text at the checked commit, and
-the Approvals page's address.
+Decisions, stop information, and `Result:` / `Playbook run output:`
+appear near the top before the task list and playbook text, with blank
+lines separating each section. When a run produced MMX output,
+`Playbook run output:` is indented and tail-capped at 80 lines (with
+`[... N earlier lines omitted; use --json for the full output ...]` when
+longer); `--json` keeps the full `result_message`. Below come any
+unrecognized or protected-service tasks, `Review agent:`, `Why the triage
+agent asks:` with the agent's diagnosis, `What the playbook can change on
+each server, as listed by mmx explain:`, earlier refused versions, the
+playbook's text at the checked commit, and the Approvals page's address.
 
 | Flag | Meaning |
 | --- | --- |
@@ -2921,14 +3036,21 @@ sudo mmhotline commit-reviews check --commit-id 5c281a5cc65bb8cb9a6ecbe9d2e4f8bd
 ```
 
 ```text
+Verdict: REVIEW NEEDED (1 commit waiting for review).
 Checked commit 5c281a5cc65bb8cb9a6ecbe9d2e4f8bd524453c1.
 Trusted through commit a4fce954720b97d948bdb9f80640cbc5ee5ede5e: every commit through it passed the check or a person reviewed it.
+
+Waiting for review:
 Commit 5c281a5cc65bb8cb9a6ecbe9d2e4f8bd524453c1, which no key the team trusts signed.
-Author: Git host <noreply@githost.example>. Commit date: 2026-11-15T08:51:26Z. Found by MMHotline: 2026-11-15T08:51:26Z.
-Message: Merge pull request 7: add a disk check playbook
-Waits for review at https://ops.example.com/approvals/commits/5c281a5cc65bb8cb9a6ecbe9d2e4f8bd524453c1.
+  Author: Git host <noreply@githost.example>. Commit date: 2026-11-15T08:51:26Z. Found by MMHotline: 2026-11-15T08:51:26Z.
+  Message: Merge pull request 7: add a disk check playbook
+  Waits for review at https://ops.example.com/approvals/commits/5c281a5cc65bb8cb9a6ecbe9d2e4f8bd524453c1.
+
 1 commit waits for a person's review at https://ops.example.com/approvals.
 ```
+
+The first line is always `Verdict: TRUSTED (...)` or
+`Verdict: REVIEW NEEDED (...)`.
 
 [Review a commit](../how-to/review-a-commit.md) uses every
 `commit-reviews` command.
@@ -3052,14 +3174,16 @@ sudo mmhotline commit-reviews show --commit-id 5c281a5cc65bb8cb9a6ecbe9d2e4f8bd5
 
 ```text
 Commit 5c281a5cc65bb8cb9a6ecbe9d2e4f8bd524453c1, which no key the team trusts signed.
-Author: Git host <noreply@githost.example>. Commit date: 2026-11-15T08:51:26Z. Found by MMHotline: 2026-11-15T08:51:26Z.
-Message: Merge pull request 7: add a disk check playbook
-Waits for review at https://ops.example.com/approvals/commits/5c281a5cc65bb8cb9a6ecbe9d2e4f8bd524453c1.
-The triage agent decided that a person must review the commit, with its report at alert severity warn at 2026-11-15T08:51:45Z, in commit review run a9653b004da1f20f02a6cc2473c5da73. Its report:
-...
+  Author: Git host <noreply@githost.example>. Commit date: 2026-11-15T08:51:26Z. Found by MMHotline: 2026-11-15T08:51:26Z.
+  Message: Merge pull request 7: add a disk check playbook
+  Waits for review at https://ops.example.com/approvals/commits/5c281a5cc65bb8cb9a6ecbe9d2e4f8bd524453c1.
+
+  The triage agent decided that a person must review the commit, with its report at alert severity warn at 2026-11-15T08:51:45Z, in commit review run a9653b004da1f20f02a6cc2473c5da73. Its report:
+    ...
+
 Diff:
-diff --git a/playbooks/check_disk.yml b/playbooks/check_disk.yml
-...
+  diff --git a/playbooks/check_disk.yml b/playbooks/check_disk.yml
+  ...
 ```
 
 | Flag | Meaning |
@@ -3129,7 +3253,7 @@ sudo mmhotline proposals prepare
 | Action | Flags | Meaning |
 | --- | --- | --- |
 | `list` | Common flags | Lists open (waiting, approved, applying) and recent proposals |
-| `show` | `--proposal-id ID` and common flags | Shows one proposal's summary, verified diff, follow-up playbook, and apply output or error |
+| `show` | `--proposal-id ID` and common flags | Shows one proposal's indented `Summary:`, `Diff:`, follow-up playbook, `Apply error:`, and `Playbook run output:` (tail-capped at 80 lines in text output, with `--json` carrying the full output) |
 | `approve` | `--proposal-id ID` and common flags | Approves an open proposal so MMHotline merges and pushes its frozen commit to `origin` and runs any allowlisted follow-up playbook |
 | `dismiss` | `--proposal-id ID`, `[--reason TEXT]`, and common flags | Dismisses an open proposal, deletes its staged Git ref, and suppresses its exact finding ID from nagging in future summaries |
 | `prepare` | Common flags | Runs one bounded `proposal_prep` triage-agent run when unproposed actionable findings exist (counts toward `most_runs_in_24_hours` and accepts only `propose-change` requests) |

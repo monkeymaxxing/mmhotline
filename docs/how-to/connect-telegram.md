@@ -52,8 +52,9 @@ that.
    **Check:** among the lines it prints are:
 
    ```text
-   sending_services.telegram: applied.
-     sending_services.telegram: Next step: Connect your own Telegram chat under Contact methods. Saving the contact method sends a test message.
+   Applied:
+     sending_services.telegram  applied.
+       sending_services.telegram: Next step: Connect your own Telegram chat under Contact methods. Saving the contact method sends a test message.
    ```
 
    MMHotline checked the token with Telegram's `getMe` and saved the bot's

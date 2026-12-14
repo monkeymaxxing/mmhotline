@@ -64,7 +64,8 @@ how often reviews run.
    The command returns once the review has started. A review takes a few
    minutes.
 
-   **Check:** the command exits 0 and prints the agent's state, with
+   **Check:** the command exits 0, starts with
+   `Started triage agent run ID.`, and prints the agent's state with
    `Latest software review ...: running`. The review is refused while
    another run is active; try again when it ends.
 
@@ -75,13 +76,13 @@ how often reviews run.
    sudo mmhotline triage-agent show --json
    ```
 
-   **Check:** once the review has ended, `show` prints lines such as:
+   **Check:** once the review has ended, `show` prints lines under
+   `Reviews & auto-update:` such as:
 
    ```text
-   Latest software review 7b57cd61a8b0eb0866b0b14fa8814381: finished; started by the mmhotline command, run by root at 2026-11-15T09:13:27Z.
-   Software review ended at: 2026-11-15T09:17:00Z
-   Software review reports: 0 at sos, 1 at warn, 5 at info.
-   Software review usage: Cost in US dollars: 0.986704
+     Latest software review 7b57cd61a8b0eb0866b0b14fa8814381: finished; started by the mmhotline command, run by root at 2026-11-15T09:13:27Z.
+       Ended at: 2026-11-15T09:17:00Z
+       Reports: 0 at sos, 1 at warn, 5 at info. Usage: Cost in US dollars: 0.986704
    ```
 
    In the `--json` output, `triage_agent.latest_software_review`

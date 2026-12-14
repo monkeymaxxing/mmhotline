@@ -348,6 +348,10 @@ follow in the order below on phone and desktop layouts:
   claimed it, so MMHotline woke Priya Natarajan (backup)."), referring to
   the incident displayed on the page. The escalation line links MMHotline's
   alert to the team about the incident. A note shows with the writer's name.
+  When a history entry includes MMX playbook run output (`Playbook run output:`),
+  the timeline splits it from the prose summary into a collapsible
+  **Playbook run output** `<pre>` block that preserves line breaks, expanded
+  by default when the run failed and collapsed when it succeeded.
 
   The list ends, in italics, with the countdown sentence at the countdown's
   time.

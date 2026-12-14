@@ -134,7 +134,7 @@ server by hand, or through your deploy tool's vault.
    sudo mmhotline settings apply
    ```
 
-   **Check:** `status_page: applied.` The first apply publishes the page
+   **Check:** `status_page  applied.` under `Applied:`. The first apply publishes the page
    and its feed, and MMHotline saves the setup only once that worked.
    `sudo mmhotline status-page show` then says:
 
@@ -171,7 +171,8 @@ Next, set up each responder's laptop to post when the server is down, as
   and keeps every notice. A component you remove stays named on the old
   notices that used it, by its `component_id`.
 - **Turn it off in MMHotline:** delete the `status_page` section and apply;
-  the line says `status_page: not set up, because the settings file leaves it out.`
+  `status_page` appears in the omitted-parts summary line
+  `Not set up (left out of the settings file, N): ...`.
   The bucket and the page stay in Cloudflare. Delete them in the
   dashboard if you no longer need them: the bucket's files, the bucket's
   custom domain, the bucket, and, among the zone's URL rewrite rules, only

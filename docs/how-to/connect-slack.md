@@ -66,8 +66,9 @@ not wake anyone: use [Pushover](connect-pushover.md) or
    **Check:** among the lines it prints are:
 
    ```text
-   sending_services.slack: applied.
-     sending_services.slack: Next step: Connect your own Slack account under Contact methods. Saving the contact method sends a test message.
+   Applied:
+     sending_services.slack  applied.
+       sending_services.slack: Next step: Connect your own Slack account under Contact methods. Saving the contact method sends a test message.
    ```
 
    MMHotline checked the bot token with Slack's `auth.test`, opened Socket

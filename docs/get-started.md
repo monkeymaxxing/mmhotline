@@ -335,8 +335,9 @@ in your own.
    **Check:** among the lines it prints are:
 
    ```text
-   sending_services.pushover: applied.
-     sending_services.pushover: Next step: Add your own Pushover user key under Contact methods. Saving the Pushover contact method sends a quiet test notification.
+   Applied:
+     sending_services.pushover  applied.
+       sending_services.pushover: Next step: Add your own Pushover user key under Contact methods. Saving the Pushover contact method sends a quiet test notification.
    ```
 
    and `Every part of the settings file is applied.` MMHotline checked the

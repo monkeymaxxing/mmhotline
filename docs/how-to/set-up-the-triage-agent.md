@@ -589,11 +589,12 @@ has the inventory address `203.0.113.11` and the private address
    `settings apply` prints, among its lines:
 
    ```text
-   systems_repository_commits.trusted_commits: applied.
-   triage_agent.commit_signing_public_key, systems_repository_commits.trusted_commit_signing_public_keys: applied.
-   systems_repository_commits.commits_without_a_trusted_signature_are_approved_by, systems_repository_commits.paths_only_a_person_may_approve: applied.
-   triage_agent.coding_agent, triage_agent.credential_type, triage_agent.credential, triage_agent.credential_expires_on, triage_agent.model, triage_agent.reasoning_effort: applied.
-   triage_agent.internet_access: applied.
+   Applied:
+     systems_repository_commits.trusted_commits  applied.
+     triage_agent.commit_signing_public_key, systems_repository_commits.trusted_commit_signing_public_keys  applied.
+     systems_repository_commits.commits_without_a_trusted_signature_are_approved_by, systems_repository_commits.paths_only_a_person_may_approve  applied.
+     triage_agent.coding_agent, triage_agent.credential_type, triage_agent.credential, triage_agent.credential_expires_on, triage_agent.model, triage_agent.reasoning_effort  applied.
+     triage_agent.internet_access  applied.
    ...
    Every part of the settings file is applied.
    ```
@@ -608,17 +609,21 @@ has the inventory address `203.0.113.11` and the private address
    the passed test:
 
    ```text
-   Triage agent sandbox installed: true.
-   Triage agent: Claude Code with a subscription token, model opus, reasoning effort high (...), set up by the settings file /etc/mmhotline/mmhotline_settings.yml at 2026-11-15T08:51:06Z.
-   Sign-in to Claude Code: works; last checked at 2026-11-15T08:51:06Z.
-   Subscription token expires at: 2027-11-15T08:51:06Z
-   Internet access: listed_hosts_only
-   Listed host: api.anthropic.com:443; listed because: Claude Code's model API.
-   ...
-   Setup test bbd54461c72208a751219d09b0050026: passed; run state: finished; purpose: setup_test; coding agent: claude_code; credential type: subscription_token.
-   ...
-   Answer: MMHotline triage agent test passed.
-   Cost in US dollars: 0.045738
+   Status & setup:
+     Triage agent: Claude Code with a subscription token, model opus, reasoning effort high (...), set up by the settings file /etc/mmhotline/mmhotline_settings.yml at 2026-11-15T08:51:06Z.
+     Sign-in to Claude Code: works; last checked at 2026-11-15T08:51:06Z.
+     Subscription token expires at: 2027-11-15T08:51:06Z
+     Triage agent sandbox installed: true.
+     Setup test bbd54461c72208a751219d09b0050026: passed; run state: finished; purpose: setup_test; coding agent: claude_code; credential type: subscription_token.
+       ...
+       Steps: 3 (use --json for all steps).
+       Answer: MMHotline triage agent test passed.
+       Cost in US dollars: 0.045738
+
+   Network & hosts:
+     Internet access: listed_hosts_only
+     Listed host: api.anthropic.com:443; listed because: Claude Code's model API.
+     ...
    ```
 
    The **Triage agent** page at `https://ops.example.com` shows the same to
@@ -698,15 +703,19 @@ key.
    sudo mmhotline review-agent show
    ```
 
-   **Check:** `settings apply` prints `review_agent: applied.` and exits 0.
-   `review-agent show` prints:
+   **Check:** `settings apply` prints `review_agent, review_webhook  applied.`
+   under `Applied:` and exits 0. `review-agent show` prints:
 
    ```text
-   Review agent: Codex with an API key, model gpt-6-astra, reasoning effort high (...), set up by the settings file /etc/mmhotline/mmhotline_settings.yml at 2026-11-15T08:55:26Z.
-   Sign-in to Codex: works; last checked at 2026-11-15T08:55:26Z.
+   Status & setup:
+     Review agent: Codex with an API key, model gpt-6-astra, reasoning effort high (...), set up by the settings file /etc/mmhotline/mmhotline_settings.yml at 2026-11-15T08:55:26Z.
+     Sign-in to Codex: works; last checked at 2026-11-15T08:55:26Z.
+     Triage agent sandbox installed: true.
+
    Setup test 17916abc6746d58900e9d6953b6202d4: passed; run state: finished; purpose: review_agent_setup_test; coding agent: codex; credential type: api_key.
-   ...
-   Answer: MMHotline review agent test passed.
+     ...
+     Steps: 2 (use --json for all steps).
+     Answer: MMHotline review agent test passed.
    ```
 
    Each review runs in the triage agent's sandbox, in a new empty home, and
@@ -817,16 +826,19 @@ says.
 
 Every connection the agent makes goes through MMHotline's logging proxy,
 which records it. Open **Recent connections** on the Triage agent page, or
-read the end of `sudo mmhotline triage-agent show`:
+read `Network & hosts:` in `sudo mmhotline triage-agent show`:
 
 ```text
-Connection 3 for run bbd54461c72208a751219d09b0050026 at 2026-11-15T08:51:04Z to api.anthropic.com:443 at address 160.79.104.10: allowed; 50237 bytes sent, 6526 bytes received; ended at 2026-11-15T08:51:06Z.
+  Recent proxy connections: 3 allowed, 0 refused (use --json for all 3).
 ```
 
-A refused connection names its reason. Listing a host lets a connection
-through; it gives the agent no account on that host. The proxy always
-refuses loopback, link-local, unspecified, and multicast addresses. The
-records live in `mmhotline.db`.
+When connections are refused, `triage-agent show` lists up to 5 recent
+refused connections with their reasons right below that summary line, and
+`sudo mmhotline triage-agent show --json` returns every recent allowed
+and refused connection (with host, IP address, byte counts, and times).
+Listing a host lets a connection through; it gives the agent no account
+on that host. The proxy always refuses loopback, link-local, unspecified,
+and multicast addresses. The records live in `mmhotline.db`.
 
 The [triage agent design](../changing-mmhotline/design/triage-agent.md)
 explains the sandbox, the internet access rules, and the runs. The

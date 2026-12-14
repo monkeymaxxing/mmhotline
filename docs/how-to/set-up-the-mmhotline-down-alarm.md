@@ -71,7 +71,7 @@ call when MMHotline stops checking in.
    sudo mmhotline settings apply
    ```
 
-   **Check:** the line `mmhotline_down_alarm: applied.` MMHotline uploaded
+   **Check:** `mmhotline_down_alarm  applied.` under `Applied:`. MMHotline uploaded
    the Worker, turned on its `workers.dev` address, and checked in. A new
    address takes a few seconds to answer, so MMHotline tries the first
    check-in for up to 30 seconds.
@@ -141,8 +141,9 @@ call when MMHotline stops checking in.
 ## Change or remove the alarm
 
 - **Change the waits:** change the two keys and apply.
-- **Turn it off:** delete the `mmhotline_down_alarm` section and apply. The
-  line says `mmhotline_down_alarm: not set up, because the settings file leaves it out.`
+- **Turn it off:** delete the `mmhotline_down_alarm` section and apply.
+  `mmhotline_down_alarm` then appears in the omitted-parts summary line
+  `Not set up (left out of the settings file, N): ...`.
   MMHotline first tells the alarm to hold nothing. Reason: stopping
   MMHotline without that would wake the person on call after the wait.
   The Worker stays in your Cloudflare account; delete it under
