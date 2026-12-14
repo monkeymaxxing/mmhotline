@@ -215,7 +215,11 @@ func (r CommandApprovalRequest) Text() string {
 	if r.ListedPlaybookRule != "" {
 		rule += " " + r.ListedPlaybookRule
 	}
-	lines := []string{r.Line(), rule + " Commit: " + r.CommitID + "."}
+	lines := []string{
+		r.Line(),
+		"Status: " + r.StateLabel + ".",
+		rule + " Commit: " + r.CommitID + ".",
+	}
 	if len(r.ItsApprovalAlsoApprovesInTheSameSession) > 0 {
 		lines = append(lines, "Its approval also approves, once each later in the same triage session: "+strings.Join(r.ItsApprovalAlsoApprovesInTheSameSession, ", ")+".")
 	}
@@ -235,7 +239,59 @@ func (r CommandApprovalRequest) Text() string {
 	for _, kind := range r.KindsOfAction {
 		kinds = append(kinds, actionkinds.Kind(kind).Title())
 	}
-	lines = append(lines, "Kinds of action in the playbook: "+listOrNone(kinds)+".", "What the playbook can change on each server, as listed by mmx explain:")
+	lines = append(lines, "Kinds of action in the playbook: "+listOrNone(kinds)+".")
+
+	// Put decisions and run outcome near the top so operators immediately see
+	// what happened without scrolling past tasks and playbook YAML.
+	if len(r.Decisions) > 0 || r.StoppedBy != "" || r.ResultMessage != "" {
+		lines = append(lines, "")
+		for _, decision := range r.Decisions {
+			line := fmt.Sprintf("%s %sd the playbook run at %s.", decision.MemberName, decision.Decision, commandTime(decision.DecidedAt))
+			if decision.Reason != "" {
+				line += " Reason: " + decision.Reason
+			}
+			lines = append(lines, line)
+		}
+		if r.StoppedBy != "" {
+			line := "Stopped by " + r.StoppedBy + "."
+			if r.StopReason != "" {
+				line += " Reason: " + r.StopReason
+			}
+			lines = append(lines, line)
+		}
+		if r.ResultMessage != "" {
+			summary, output := splitPlaybookRunOutput(r.ResultMessage)
+			if summary != "" {
+				lines = append(lines, "Result:", "  "+indentedText(summary, "  "))
+			}
+			if output != "" {
+				lines = append(lines, "", "Playbook run output:")
+				lines = append(lines, cliPlaybookRunOutputLines(output, "  ", 80)...)
+			}
+		}
+	}
+
+	if len(r.UnrecognizedTasks) > 0 {
+		lines = append(lines, "", "Tasks MMHotline did not recognize, and why:")
+		for _, task := range r.UnrecognizedTasks {
+			lines = append(lines, "  "+task.Path+" ("+task.Module+"): "+task.Reason)
+		}
+	}
+	if len(r.TasksOnServicesWhoseChangesAPersonMustApprove) > 0 {
+		lines = append(lines, "", "Tasks on services whose changes a person must approve:")
+		for _, task := range r.TasksOnServicesWhoseChangesAPersonMustApprove {
+			lines = append(lines, "  "+task.Path+" ("+task.Module+") "+task.Reason)
+		}
+		lines = append(lines, "  "+changeServicesWhoseChangesAPersonMustApproveText)
+	}
+	if r.ReviewAgentAnswer != "" {
+		lines = append(lines, "", "Review agent:", "  "+indentedText(r.ReviewAgentAnswer, "  "))
+	}
+	if r.Diagnosis != "" {
+		lines = append(lines, "", "Why the triage agent asks:", "  "+indentedText(r.Diagnosis, "  "))
+	}
+
+	lines = append(lines, "", "What the playbook can change on each server, as listed by mmx explain:")
 	for _, task := range r.Tasks {
 		module := task.Module
 		if task.ModuleKind != "" {
@@ -246,46 +302,17 @@ func (r CommandApprovalRequest) Text() string {
 			lines = append(lines, fmt.Sprintf("    %s = %v (%s)", argument.Field, argument.Value, argument.Status))
 		}
 	}
-	if len(r.UnrecognizedTasks) > 0 {
-		lines = append(lines, "Tasks MMHotline did not recognize, and why:")
-		for _, task := range r.UnrecognizedTasks {
-			lines = append(lines, "  "+task.Path+" ("+task.Module+"): "+task.Reason)
-		}
-	}
-	if len(r.TasksOnServicesWhoseChangesAPersonMustApprove) > 0 {
-		lines = append(lines, "Tasks on services whose changes a person must approve:")
-		for _, task := range r.TasksOnServicesWhoseChangesAPersonMustApprove {
-			lines = append(lines, "  "+task.Path+" ("+task.Module+") "+task.Reason)
-		}
-		lines = append(lines, "  "+changeServicesWhoseChangesAPersonMustApproveText)
-	}
-	if r.ReviewAgentAnswer != "" {
-		lines = append(lines, "Review agent: "+r.ReviewAgentAnswer)
-	}
-	if r.Diagnosis != "" {
-		lines = append(lines, "Why the triage agent asks:", "  "+indentedText(r.Diagnosis, "  "))
-	}
 	if len(r.EarlierVersionsRefusedByTheReviewAgent) > 0 {
-		lines = append(lines, "Earlier versions the review agent refused, oldest first:")
+		lines = append(lines, "", "Earlier versions the review agent refused, oldest first:")
 		for index, version := range r.EarlierVersionsRefusedByTheReviewAgent {
+			if index > 0 {
+				lines = append(lines, "")
+			}
 			lines = append(lines, fmt.Sprintf("  %d. %s, at commit %s. Review agent's reason: %s", index+1, playbookInInventoryText(version.Playbook, version.Inventory), version.CommitID, indentedText(version.ReviewAgentReason, "     ")),
 				"     Why the triage agent asked:", "       "+indentedText(version.Diagnosis, "       "),
 				"     The playbook's text the review agent saw:", "       "+indentedText(version.PlaybookText, "       "))
 		}
 	}
-	for _, decision := range r.Decisions {
-		line := fmt.Sprintf("%s %sd the playbook run at %s.", decision.MemberName, decision.Decision, commandTime(decision.DecidedAt))
-		if decision.Reason != "" {
-			line += " Reason: " + decision.Reason
-		}
-		lines = append(lines, line)
-	}
-	if r.StoppedBy != "" {
-		lines = append(lines, "Stopped by "+r.StoppedBy+". Reason: "+r.StopReason)
-	}
-	if r.ResultMessage != "" {
-		lines = append(lines, "Result: "+indentedText(r.ResultMessage, "  "))
-	}
-	lines = append(lines, "The playbook's text, and any files it copies, at the checked commit:", "  "+indentedText(r.PlaybookText, "  "))
+	lines = append(lines, "", "The playbook's text, and any files it copies, at the checked commit:", "  "+indentedText(r.PlaybookText, "  "))
 	return strings.Join(lines, "\n")
 }

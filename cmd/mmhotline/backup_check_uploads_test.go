@@ -272,7 +272,7 @@ func TestBackupCheckUploadsArguments(t *testing.T) {
 		}
 	}
 	output, err := cliProcess(t, "--help").Output()
-	if err != nil || !strings.Contains(string(output), "mmhotline backup check-uploads [--json]") {
+	if err != nil || !strings.Contains(string(output), "backup") || !strings.Contains(string(output), "check-uploads") {
 		t.Fatalf("--help: %s %v", output, err)
 	}
 	for _, args := range [][]string{{"backup"}, {"backup", "check"}, {"backup", "check-uploads", "--unknown"}, {"backup", "check-uploads", "extra"}} {

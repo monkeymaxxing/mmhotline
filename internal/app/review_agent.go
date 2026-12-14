@@ -342,22 +342,26 @@ func (a *App) reviewAgentCommand(ctx context.Context, p Principal, action string
 }
 
 func (view ReviewAgentView) Text() string {
-	var lines []string
-	lines = append(lines, fmt.Sprintf("Triage agent sandbox installed: %t.", view.SandboxInstalled))
-	if !view.SandboxInstalled {
-		lines = append(lines, TriageAgentSandboxNotInstalled)
-	}
+	lines := []string{"Status & setup:"}
 	if view.Setup == nil {
-		lines = append(lines, "Review agent: not set up")
+		lines = append(lines, "  Review agent: not set up")
 	} else {
-		lines = append(lines, fmt.Sprintf("Review agent: %s (coding_agent %s, credential_type %s, model %s, reasoning_effort %s), set up by %s at %s.", view.Setup.Title(), view.Setup.CodingAgent, view.Setup.CredentialType, view.Setup.Model, view.Setup.ReasoningEffort, view.Setup.SetUpBy, commandTime(view.Setup.SetUpAt)))
-		lines = append(lines, view.Setup.credentialLines()...)
+		lines = append(lines, fmt.Sprintf("  Review agent: %s (coding_agent %s, credential_type %s, model %s, reasoning_effort %s), set up by %s at %s.", view.Setup.Title(), view.Setup.CodingAgent, view.Setup.CredentialType, view.Setup.Model, view.Setup.ReasoningEffort, view.Setup.SetUpBy, commandTime(view.Setup.SetUpAt)))
+		for _, line := range view.Setup.credentialLines() {
+			lines = append(lines, "  "+line)
+		}
 	}
-	if run := view.LatestSetupTest; run != nil {
-		lines = append(lines, setupTestText(*run)...)
+	lines = append(lines, fmt.Sprintf("  Triage agent sandbox installed: %t.", view.SandboxInstalled))
+	if !view.SandboxInstalled {
+		lines = append(lines, "  "+TriageAgentSandboxNotInstalled)
 	}
 	if run := view.LatestSignInCheck; run != nil {
+		lines = append(lines, "")
 		lines = append(lines, signInCheckText(*run)...)
+	}
+	if run := view.LatestSetupTest; run != nil {
+		lines = append(lines, "")
+		lines = append(lines, setupTestText(*run)...)
 	}
 	return strings.Join(lines, "\n")
 }

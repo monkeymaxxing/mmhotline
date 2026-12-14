@@ -155,7 +155,7 @@ func TestReadOnlyCommandsShowWhatHappened(t *testing.T) {
 		if !reported || !asked || incident.History[0].Kind != "opened" {
 			t.Fatalf("history: %+v", incident.History)
 		}
-		if text := result.Text(); !strings.Contains(text, "Triage agent report: ") || !strings.Contains(text, "Triage session: "+sessionID) {
+		if text := result.Text(); !strings.Contains(text, "Triage agent report (By: Triage agent):") || !strings.Contains(text, "Triage session: "+sessionID) {
 			t.Fatalf("text:\n%s", text)
 		}
 		refused, _ := commandRequest(t, r.a, CommandRequest{Group: "incidents", Action: "show", Incidents: IncidentsCommandRequest{IncidentID: "missing"}}, 404)

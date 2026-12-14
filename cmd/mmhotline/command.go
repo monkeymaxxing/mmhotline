@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"mmhotline/internal/app"
 )
@@ -330,12 +329,7 @@ func printText(text string) { writeText(os.Stdout, text) }
 
 // writeText is printText to out.
 func writeText(out io.Writer, text string) {
-	fmt.Fprintln(out, strings.Map(func(r rune) rune {
-		if r != '\n' && r != '\t' && unicode.IsControl(r) {
-			return '�'
-		}
-		return r
-	}, text))
+	writeStyledText(out, text, newCLIStyle(out))
 }
 func writeSecretFile(file *os.File, path, secret string) error {
 	if err := file.Chmod(0600); err != nil {

@@ -288,7 +288,7 @@ func TestSettingsFileAppliesEachSendingService(t *testing.T) {
 			t.Fatalf("%s: %v %+v", part, states(shown), setUp()[service])
 		}
 		_, definition, _ := sendingServiceSetup(service)
-		if !strings.Contains(shown.Text(), part+": applied at ") || !strings.Contains(shown.Text(), "\n  "+part+": Next step: "+definition.NextStep) {
+		if !strings.Contains(shown.Text(), "  "+part+" ") || !strings.Contains(shown.Text(), "applied at ") || !strings.Contains(shown.Text(), "\n    "+part+": Next step: "+definition.NextStep) {
 			t.Fatalf("settings show lacks %s's next step:\n%s", part, shown.Text())
 		}
 	}
@@ -442,8 +442,8 @@ func TestListedPlaybooksApplyAsTheFileListsThem(t *testing.T) {
 	}
 	listed, text := saved()
 	want := map[string]string{"production every_server": "Act, then report", "production reboot_servers_after_updates": "Warn, wait 10 minutes, then act", "production replace_failed_servers": "Get permission, then act (1 approval)", "staging every_server": "Get permission, then act (2 approvals)"}
-	if !reflect.DeepEqual(listed, want) || !strings.Contains(text, "\nplaybooks/reboot_servers_after_updates.yml, listed by name: Warn, wait 10 minutes, then act (warn_wait_then_act); changed by the settings file") ||
-		!strings.Contains(text, "\nplaybooks/replace_failed_servers.yml, listed by name: Get permission, then act (1 approval) (get_permission_then_act); its approval also approves in the same session: every_server, reboot_servers_after_updates; starts a server replacement; changed by the settings file") {
+	if !reflect.DeepEqual(listed, want) || !strings.Contains(text, "playbooks/reboot_servers_after_updates.yml") || !strings.Contains(text, "Warn, wait 10 minutes, then act") ||
+		!strings.Contains(text, "playbooks/replace_failed_servers.yml") || !strings.Contains(text, "also approves in the same session: every_server, reboot_servers_after_updates; starts a server replacement") {
 		t.Fatalf("listed after the first apply: %v\n%s", listed, text)
 	}
 
@@ -494,7 +494,7 @@ func TestAnActionKindTheFileLeavesOutIsNamed(t *testing.T) {
 	// A kind that had a saved setting loses it when the file leaves it out.
 	f.write(withoutCheckOnly)
 	view := f.apply()
-	if states(view)["rules_for_running_agent_playbooks"] != "applied" || len(view.FailedParts()) != 0 || !strings.Contains(view.Text(), "rules_for_running_agent_playbooks: applied.\n  "+note+"\n") {
+	if states(view)["rules_for_running_agent_playbooks"] != "applied" || len(view.FailedParts()) != 0 || !strings.Contains(view.Text(), "Applied:\n  rules_for_running_agent_playbooks") || !strings.Contains(view.Text(), "applied.\n    "+note+"\n") {
 		t.Fatalf("apply: %v\n%s", states(view), view.Text())
 	}
 	rules, err := f.a.AgentPlaybookRules(ctx, Principal{UnixUser: "root"}, "production")
@@ -508,11 +508,11 @@ func TestAnActionKindTheFileLeavesOutIsNamed(t *testing.T) {
 	}
 	// settings show keeps the note, also when the next apply finds the part
 	// unchanged.
-	if view = f.apply(); states(view)["rules_for_running_agent_playbooks"] != "unchanged" || !strings.Contains(view.Text(), "rules_for_running_agent_playbooks: unchanged.\n  "+note+"\n") {
+	if view = f.apply(); states(view)["rules_for_running_agent_playbooks"] != "unchanged" || !strings.Contains(view.Text(), "Applied:\n  rules_for_running_agent_playbooks") || !strings.Contains(view.Text(), "unchanged.\n    "+note+"\n") {
 		t.Fatalf("unchanged apply:\n%s", view.Text())
 	}
 	shown, err := f.a.SettingsFileState(ctx)
-	if err != nil || !strings.Contains(shown.Text(), "\n  "+note) {
+	if err != nil || !strings.Contains(shown.Text(), "\n    "+note) {
 		t.Fatalf("show: %v\n%s", err, shown.Text())
 	}
 	// Listing the kind removes the note.
@@ -537,7 +537,7 @@ func TestSettingsFileTextCountsUnchangedPartsOnOneLine(t *testing.T) {
 		{Part: "alert_sources", State: "unchanged"},
 	}}
 	text := view.Text()
-	if strings.Contains(text, "team_name") || strings.Contains(text, "alert_sources") || !strings.HasSuffix(text, "people: applied.\n3 parts unchanged.") {
+	if strings.Contains(text, "team_name") || strings.Contains(text, "alert_sources") || !strings.HasSuffix(text, "Applied:\n  people  applied.\n\n3 parts unchanged.") {
 		t.Fatalf("text:\n%s", text)
 	}
 	raw, err := json.Marshal(view)

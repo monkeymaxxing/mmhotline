@@ -125,8 +125,9 @@ func TestAgentPlaybookRulesShowAndSettingRules(t *testing.T) {
 		}
 	}
 	assertCommandKeys(t, raw, "agent_playbook_rules", "inventory", "inventory_file_exists", "action_kinds", "action_kind", "action_kind_title", "rule", "rule_title", "warning_wait_minutes", "approvals_needed", "changed_at", "changed_by")
-	if text := result.Text(); !strings.Contains(text, "Reboot a server (reboot_a_server): Get permission, then act (2 approvals) (get_permission_then_act); changed by the settings file /etc/mmhotline/mmhotline_settings.yml at ") ||
-		!strings.Contains(text, "Change DNS records (change_dns_records): Get permission, then act (1 approval) (get_permission_then_act); change_dns_records has no rule; it needs a person until you add one.") {
+	if text := result.Text(); !strings.Contains(text, "Action kind") || !strings.Contains(text, "Reboot a server") || !strings.Contains(text, "Get permission, then act (2 approvals)") ||
+		!strings.Contains(text, "Change DNS records") || !strings.Contains(text, "change_dns_records has no rule; it needs a person until you add one") ||
+		strings.Contains(text, "changed by the settings file /etc/mmhotline/mmhotline_settings.yml at ") {
 		t.Fatal(text)
 	}
 	for _, test := range []struct {

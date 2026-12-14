@@ -406,13 +406,13 @@ func TestSettingsShowNamesTheVendorPagesHosts(t *testing.T) {
 	if view, err = f.a.SettingsFileState(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(view.Text(), "\ntriage_agent.listed_hosts: applied at ") || !strings.Contains(view.Text(), "\n"+line+"\n") {
+	if !strings.Contains(view.Text(), "\n  triage_agent.listed_hosts ") || !strings.Contains(view.Text(), "\n  "+line+"\n") {
 		t.Fatalf("settings show lacks %q:\n%s", line, view.Text())
 	}
 	if got := states(f.apply())["triage_agent.listed_hosts"]; got != "unchanged" || fingerprint() != before {
 		t.Fatalf("after the run, the part is %s and its fingerprint changed: %t", got, fingerprint() != before)
 	}
-	if view, err = f.a.SettingsFileState(ctx); err != nil || !strings.Contains(view.Text(), "\n"+line+"\n") {
+	if view, err = f.a.SettingsFileState(ctx); err != nil || !strings.Contains(view.Text(), "\n  "+line+"\n") {
 		t.Fatalf("settings show after the apply lacks the line (%v):\n%s", err, view.Text())
 	}
 }

@@ -272,10 +272,18 @@ templ approvalRequestPageBody(frame pageFrame, data approvalRequestPageData) {
 						<p>Stopped by { request.StoppedBy } at { frame.Clock(request.ChangedAt()) }</p>
 					}
 				}
-				if request.ResultMessage != "" {
-					<div class="result">{ request.ResultMessage }</div>
+				if request.ResultSummary() != "" {
+					<div class="result">{ request.ResultSummary() }</div>
 				} else if request.State == "approved" || request.State == "running" || request.Open() {
 					<p class="muted">The result appears on the playbook run page when the run ends.</p>
+				}
+				if request.PlaybookRunOutput() != "" {
+					<details class="more" open?={ request.PlaybookRunFailed() }>
+						<summary>Playbook run output</summary>
+						<div class="body">
+							<pre>{ request.PlaybookRunOutput() }</pre>
+						</div>
+					</details>
 				}
 				if request.ResultForTheAgent != "" {
 					<p class="faint small">{ request.ResultForTheAgent }</p>

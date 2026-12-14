@@ -169,6 +169,26 @@ func (v ApprovalRequestView) ShortCommitID() string { return v.CommitID[:min(len
 // writes for the person who decides, as the SOS message gives it.
 func (v ApprovalRequestView) DiagnosisSummary() string { return firstProseParagraph(v.Diagnosis) }
 
+// ResultSummary is the prose portion of ResultMessage before any appended
+// Playbook run output section.
+func (v ApprovalRequestView) ResultSummary() string {
+	summary, _ := splitPlaybookRunOutput(v.ResultMessage)
+	return summary
+}
+
+// PlaybookRunOutput is the MMX playbook run output split out of ResultMessage,
+// or empty when the result has none.
+func (v ApprovalRequestView) PlaybookRunOutput() string {
+	_, output := splitPlaybookRunOutput(v.ResultMessage)
+	return output
+}
+
+// PlaybookRunFailed reports whether the playbook run failed or could not run,
+// so the page opens its playbook run output by default.
+func (v ApprovalRequestView) PlaybookRunFailed() bool {
+	return v.State == approvalRanAndFailed || v.State == approvalCouldNotRun
+}
+
 // ApprovalsStillNeeded counts the approvals an open approval request still needs.
 func (v ApprovalRequestView) ApprovalsStillNeeded() int {
 	return max(v.ApprovalsNeeded-len(v.countedApprovers()), 0)

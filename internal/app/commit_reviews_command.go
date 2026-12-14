@@ -153,41 +153,54 @@ func (a *App) checkCommitsForCommand(ctx context.Context, commitID string) (Comm
 
 // commitReviewText is one commit review's lines in the text output.
 func commitReviewText(review CommandCommitReview) []string {
-	lines := []string{fmt.Sprintf("Commit %s, %s.", review.CommitID, review.Reason),
-		fmt.Sprintf("Author: %s. Commit date: %s. Found by MMHotline: %s.", review.Author, commandTime(review.CommittedAt), commandTime(review.FoundAt)),
-		"Message: " + review.Message}
+	lines := []string{
+		fmt.Sprintf("Commit %s, %s.", review.CommitID, review.Reason),
+		fmt.Sprintf("  Author: %s. Commit date: %s. Found by MMHotline: %s.", review.Author, commandTime(review.CommittedAt), commandTime(review.FoundAt)),
+		"  Message: " + indentedText(review.Message, "    "),
+	}
 	for _, path := range review.PathsThatNeedReview {
-		lines = append(lines, "Needs review: "+path.Path+" "+path.Reason+".")
+		lines = append(lines, "  Needs review: "+path.Path+" "+path.Reason+".")
 	}
 	if review.ReviewedBy != "" {
-		lines = append(lines, fmt.Sprintf("Reviewed by %s at %s.", review.ReviewedBy, commandTime(review.ReviewedAt)))
+		lines = append(lines, fmt.Sprintf("  Reviewed by %s at %s.", review.ReviewedBy, commandTime(review.ReviewedAt)))
 	} else {
-		lines = append(lines, "Waits for review at "+review.ReviewURL+".")
+		lines = append(lines, "  Waits for review at "+review.ReviewURL+".")
 	}
 	if agent := review.TriageAgentReview; agent != nil {
 		decision := "approved the commit"
 		if agent.NeedsAPerson() {
 			decision = "decided that a person must review the commit, with its report at alert severity " + agent.AlertSeverity
 		}
-		lines = append(lines, fmt.Sprintf("The triage agent %s at %s, in commit review run %s. Its report:", decision, commandTime(agent.DecidedAt), agent.RunID), strings.TrimSuffix(agent.Report, "\n"))
+		lines = append(lines, "", fmt.Sprintf("  The triage agent %s at %s, in commit review run %s. Its report:", decision, commandTime(agent.DecidedAt), agent.RunID), "    "+indentedText(agent.Report, "    "))
 	}
 	if review.Diff != "" {
-		lines = append(lines, "Diff:", strings.TrimSuffix(review.Diff, "\n"))
+		lines = append(lines, "", "Diff:", "  "+indentedText(review.Diff, "  "))
 		if review.DiffTruncated {
-			lines = append(lines, "[MMHotline keeps only the first 128 KiB of the diff. Read the full diff in your systems repository.]")
+			lines = append(lines, "  [MMHotline keeps only the first 128 KiB of the diff. Read the full diff in your systems repository.]")
 		}
 	}
 	return lines
 }
 
 func (c CommandCommitCheck) text() []string {
+	verdict := fmt.Sprintf("Verdict: REVIEW NEEDED (%s waiting for review).", countText(len(c.CommitsWaitingForReview), "commit", "commits"))
+	if len(c.CommitsWaitingForReview) == 0 && c.TrustedThroughCommitID == c.CheckedCommitID {
+		short := c.CheckedCommitID[:min(len(c.CheckedCommitID), 7)]
+		verdict = "Verdict: TRUSTED (every commit through " + short + " passed the check or was reviewed)."
+	}
 	trusted := "No commit is trusted yet."
 	if c.TrustedThroughCommitID != "" {
 		trusted = "Trusted through commit " + c.TrustedThroughCommitID + ": every commit through it passed the check or a person reviewed it."
 	}
-	lines := []string{"Checked commit " + c.CheckedCommitID + ".", trusted}
-	for _, review := range c.CommitsWaitingForReview {
-		lines = append(lines, commitReviewText(review)...)
+	lines := []string{verdict, "Checked commit " + c.CheckedCommitID + ".", trusted}
+	if len(c.CommitsWaitingForReview) > 0 {
+		lines = append(lines, "", "Waiting for review:")
+		for idx, review := range c.CommitsWaitingForReview {
+			if idx > 0 {
+				lines = append(lines, "")
+			}
+			lines = append(lines, commitReviewText(review)...)
+		}
 	}
 	return lines
 }

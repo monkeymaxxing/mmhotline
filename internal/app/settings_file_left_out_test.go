@@ -22,10 +22,10 @@ func TestSettingsFileSaysALeftOutPartIsNotSetUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := shown.Text()
-	if !strings.Contains(text, "sending_services.twilio: not set up, because the settings file leaves it out.") || strings.Contains(text, "sending_services.twilio: applied at") {
+	if !strings.Contains(text, "Not set up (left out of the settings file,") || !strings.Contains(text, "sending_services.twilio") || strings.Contains(text, "  sending_services.twilio ") {
 		t.Fatalf("settings show for a left-out service:\n%s", text)
 	}
-	if !strings.Contains(text, "sending_services.pushover: applied at") {
+	if !strings.Contains(text, "  sending_services.pushover") || !strings.Contains(text, "applied at ") {
 		t.Fatalf("settings show for a set-up service:\n%s", text)
 	}
 	for _, part := range shown.Parts {

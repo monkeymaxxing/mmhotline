@@ -777,9 +777,9 @@ func TestReviewAgentRefusalsInARow(t *testing.T) {
 	}
 	text := result.Text()
 	for _, want := range []string{
-		"\nReview agent: The review agent refused the playbook: " + reasons[2] + "\nWhy the triage agent asks:\n  # The journal fills the disk of app002\n  \n  The journal holds 9 GiB of the last 60 days.\n",
+		"\nReview agent:\n  The review agent refused the playbook: " + reasons[2] + "\n\nWhy the triage agent asks:\n  # The journal fills the disk of app002\n  \n  The journal holds 9 GiB of the last 60 days.\n",
 		"\nEarlier versions the review agent refused, oldest first:\n  1. " + freeDiskSpacePlaybook + " in the inventory “production”, at commit " + rounds[0].commit + ". Review agent's reason: It deletes the whole journal.\n     Why the triage agent asked:\n       # The journal fills the disk of app002\n",
-		"\n     The playbook's text the review agent saw:\n       # Free disk space on app002\n       fleet_stages: []\n  2. ",
+		"\n     The playbook's text the review agent saw:\n       # Free disk space on app002\n       fleet_stages: []\n\n  2. ",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("the text lacks %q:\n%s", want, text)

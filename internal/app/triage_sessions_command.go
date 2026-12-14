@@ -109,7 +109,10 @@ func (s CommandTriageSession) Text() string {
 	if s.Runs == nil {
 		return strings.Join(lines, "\n")
 	}
-	lines = append(lines, "Alerts, oldest first:")
+	lines = append(lines, "", "Alerts, oldest first:")
+	if len(s.Alerts) == 0 {
+		lines = append(lines, "  (none)")
+	}
 	for _, alert := range s.Alerts {
 		sent := "waits for the next run"
 		if alert.SentInRunID != "" {
@@ -117,12 +120,21 @@ func (s CommandTriageSession) Text() string {
 		}
 		lines = append(lines, "  "+alert.Line()+"; "+sent)
 	}
-	lines = append(lines, "SOS incidents:")
+	lines = append(lines, "", "SOS incidents:")
+	if len(s.Incidents) == 0 {
+		lines = append(lines, "  (none)")
+	}
 	for _, incident := range s.Incidents {
 		lines = append(lines, fmt.Sprintf("  %s %s: %s", incident.IncidentID, incidentStatusLabel(incident.Status), incident.Title))
 	}
-	lines = append(lines, "Runs, oldest first:")
-	for _, run := range s.Runs {
+	lines = append(lines, "", "Runs, oldest first:")
+	if len(s.Runs) == 0 {
+		lines = append(lines, "  (none)")
+	}
+	for idx, run := range s.Runs {
+		if idx > 0 {
+			lines = append(lines, "")
+		}
 		ended := "not yet"
 		if run.EndedAt != nil {
 			ended = commandTime(*run.EndedAt)
@@ -139,10 +151,21 @@ func (s CommandTriageSession) Text() string {
 			lines = append(lines, fmt.Sprintf("    %d earlier steps are not shown.", run.EarlierStepsNotShown))
 		}
 		for _, step := range run.Steps {
-			lines = append(lines, fmt.Sprintf("    %s %s: %s", commandTime(step.OccurredAt), step.Kind, indentedText(step.Text, "      ")))
+			lines = append(lines, fmt.Sprintf("    %s %s: %s", commandTime(step.OccurredAt), step.Kind, indentedText(capStepText(step.Text, 25), "      ")))
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+func capStepText(text string, maxLines int) string {
+	trimmed := strings.TrimRight(text, "\n")
+	raw := strings.Split(trimmed, "\n")
+	if maxLines <= 0 || len(raw) <= maxLines {
+		return trimmed
+	}
+	omitted := len(raw) - maxLines
+	kept := append(raw[:maxLines], fmt.Sprintf("[... %s omitted; use --json for the full step ...]", countText(omitted, "more line", "more lines")))
+	return strings.Join(kept, "\n")
 }
 
 func listOrNone(values []string) string {

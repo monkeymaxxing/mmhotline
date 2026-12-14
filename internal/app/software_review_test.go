@@ -286,7 +286,7 @@ func TestSoftwareReviewWithoutAUsableTaskFails(t *testing.T) {
 				t.Fatalf("no failed review with the reason; recorded %q", reason)
 			}
 			result, _ := commandRequest(t, r.a, CommandRequest{Group: "triage-agent", Action: "show"}, 200)
-			if !strings.Contains(result.Text(), "Software review failure reason: "+test.reason) {
+			if !strings.Contains(result.Text(), "Failure reason: "+test.reason) {
 				t.Errorf("show lacks the reason:\n%s", result.Text())
 			}
 			if due := result.TriageAgent.NextSoftwareReviewDueAt; due == nil || !due.Equal(started.Add(24*time.Hour)) {
@@ -666,7 +666,7 @@ func TestTriageAgentPageShowsTheLatestSoftwareReview(t *testing.T) {
 		}
 	}
 	result, raw := commandRequest(t, r.a, CommandRequest{Group: "triage-agent", Action: "show"}, 200)
-	for _, want := range []string{"Software review reports: 1 at sos, 2 at warn, 1 at info.", "Software review usage: " + usage} {
+	for _, want := range []string{"Reports: 1 at sos, 2 at warn, 1 at info.", "Usage: " + usage} {
 		if !strings.Contains(result.Text(), want) {
 			t.Errorf("the command lacks %q:\n%s", want, result.Text())
 		}

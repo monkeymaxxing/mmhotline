@@ -878,6 +878,38 @@ func approvalResultsForSession(ctx context.Context, tx *sql.Tx, sessionID string
 	return ids, results, errors.Join(rows.Err(), rows.Close())
 }
 
+const playbookRunOutputDelimiter = "\n\nPlaybook run output:\n"
+
+// splitPlaybookRunOutput separates the prose summary from the MMX playbook run
+// output in a stored result or incident history message.
+func splitPlaybookRunOutput(text string) (summary, output string) {
+	before, after, ok := strings.Cut(text, playbookRunOutputDelimiter)
+	if !ok {
+		return text, ""
+	}
+	summary = strings.TrimRight(before, "\n")
+	output = strings.TrimRight(after, "\n")
+	// finishApprovalRequest may append an auto-resolve sentence after the
+	// output when the incident existed solely for the approval request.
+	const autoResolvedMarker = " MMHotline resolved this incident:"
+	if idx := strings.LastIndex(output, autoResolvedMarker); idx >= 0 {
+		resolvedSentence := strings.TrimSpace(output[idx:])
+		output = strings.TrimRight(output[:idx], "\n")
+		if summary != "" {
+			summary += " " + resolvedSentence
+		} else {
+			summary = resolvedSentence
+		}
+	}
+	return summary, output
+}
+
+// playbookRunSummaryFailed reports whether a playbook run summary describes a
+// failed run (as opposed to a succeeded run).
+func playbookRunSummaryFailed(summary string) bool {
+	return strings.Contains(summary, "and the run failed") || strings.Contains(summary, "and it failed")
+}
+
 // approvalStateLabel names a state for people.
 func approvalStateLabel(state string) string {
 	switch state {

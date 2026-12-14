@@ -261,7 +261,7 @@ func TestSettingsFileAppliesEachPartAtStart(t *testing.T) {
 			t.Errorf("part %s is %s", part.Part, part.State)
 		}
 	}
-	if shown.FirstCommentLine == "" || shown.LastAppliedAt == nil || !strings.Contains(shown.Text(), "people: applied at ") {
+	if shown.FirstCommentLine == "" || shown.LastAppliedAt == nil || !strings.Contains(shown.Text(), "Applied:\n") || !strings.Contains(shown.Text(), "  people ") {
 		t.Fatalf("settings show:\n%s", shown.Text())
 	}
 }
@@ -404,7 +404,7 @@ func TestAFailedPartKeepsItsEarlierSetting(t *testing.T) {
 		t.Fatalf("the earlier people did not stay: %+v, %v", people, err)
 	}
 	text := view.Text()
-	if !strings.Contains(text, "people: did not apply: Bruno Costa owns 1 claimed incident. Resolve the claimed incidents or have someone take over the claimed incidents before removing the person. The earlier setting, applied at ") || !strings.Contains(text, "team_name: applied.") {
+	if !strings.Contains(text, "people: did not apply: Bruno Costa owns 1 claimed incident. Resolve the claimed incidents or have someone take over the claimed incidents before removing the person. The earlier setting, applied at ") || !strings.Contains(text, "Applied:\n  team_name ") || !strings.Contains(text, " applied.") {
 		t.Fatalf("apply's text:\n%s", text)
 	}
 	shown, err := f.a.SettingsFileState(ctx)

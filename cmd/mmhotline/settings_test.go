@@ -125,7 +125,7 @@ func TestSettingsApplyRestartsMMHotlineForARestartKey(t *testing.T) {
 	for _, want := range []string{
 		"Restarting MMHotline to apply the settings that require a restart: web_url.\n",
 		"Restarted MMHotline first, because these keys change only when it restarts: web_url.\n",
-		"team_name: applied.\n1 part unchanged.\n",
+		"Applied:\n  team_name  applied.\n\n1 part unchanged.\n",
 	} {
 		if !strings.Contains(output, want) {
 			t.Errorf("output lacks %q:\n%s", want, output)
@@ -178,7 +178,7 @@ func TestSettingsApplyExitsOneWhenAPartFailed(t *testing.T) {
 		}
 	}
 	// A note, such as a kind of action without a setting, is no failure.
-	if output, err := runSettingsCapturingOutput(t, "apply", "--command-socket", socket); err != nil || !strings.Contains(output, "rules_for_running_agent_playbooks: applied.\n  "+note.String()+"\n") {
+	if output, err := runSettingsCapturingOutput(t, "apply", "--command-socket", socket); err != nil || !strings.Contains(output, "Applied:\n  rules_for_running_agent_playbooks  applied.\n    "+note.String()+"\n") {
 		t.Fatalf("apply with a note: %q, %v", output, err)
 	}
 }

@@ -86,8 +86,8 @@ func TestClaimAndResolveKeepANote(t *testing.T) {
 	for _, want := range []struct {
 		incidentID, claimNote, resolveNote, line string
 	}{
-		{disk, "Looking at it now.", "", "Claimed: Claimed by Ana Silva. Note from Ana Silva: “Looking at it now.” By: Ana Silva."},
-		{backup, "", "This was a test.", "Resolved: Resolved by Ana Silva. Note from Ana Silva: “This was a test.” By: Ana Silva."},
+		{disk, "Looking at it now.", "", "Claimed (By: Ana Silva): Claimed by Ana Silva. Note from Ana Silva: “Looking at it now.”"},
+		{backup, "", "This was a test.", "Resolved (By: Ana Silva): Resolved by Ana Silva. Note from Ana Silva: “This was a test.”"},
 	} {
 		result, raw := r.show(t, want.incidentID)
 		notes := map[string]string{}

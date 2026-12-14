@@ -497,27 +497,56 @@ func (a *App) agentPlaybookRulesCommand(ctx context.Context, p Principal, action
 func agentPlaybookRulesText(inventories []InventoryAgentPlaybookRules) []string {
 	var lines []string
 	for _, inventory := range inventories {
-		header := "Rules for running the agent's playbooks on inventory " + inventory.Inventory + ":"
+		lines = append(lines, "")
+		header := "Inventory " + inventory.Inventory + ":"
 		if !inventory.InventoryFileExists {
-			header = "Rules for running the agent's playbooks on inventory " + inventory.Inventory + ", which has no inventories/" + inventory.Inventory + ".yml in MMHotline's copy of the systems repository:"
+			header = "Inventory " + inventory.Inventory + " (no inventories/" + inventory.Inventory + ".yml in MMHotline's copy of the systems repository):"
 		}
 		lines = append(lines, header)
+		kindWidth := len("Action kind")
 		for _, row := range inventory.ActionKinds {
-			lines = append(lines, row.Text())
+			if len(row.ActionKindTitle) > kindWidth {
+				kindWidth = len(row.ActionKindTitle)
+			}
 		}
-		for _, row := range inventory.ListedPlaybooks {
-			lines = append(lines, row.Text())
+		lines = append(lines, fmt.Sprintf("  %-*s  %s", kindWidth, "Action kind", "Rule"))
+		for _, row := range inventory.ActionKinds {
+			rule := row.RuleTitle
+			if row.ChangedAt == nil {
+				rule += " (" + unsetActionKindNote(row.ActionKind) + ")"
+			}
+			lines = append(lines, fmt.Sprintf("  %-*s  %s", kindWidth, row.ActionKindTitle, rule))
+		}
+		if len(inventory.ListedPlaybooks) > 0 {
+			lines = append(lines, "", "  Listed playbooks:")
+			nameWidth := 0
+			for _, row := range inventory.ListedPlaybooks {
+				label := "playbooks/" + row.PlaybookName + ".yml"
+				if len(label) > nameWidth {
+					nameWidth = len(label)
+				}
+			}
+			for _, row := range inventory.ListedPlaybooks {
+				label := "playbooks/" + row.PlaybookName + ".yml"
+				rule := row.RuleTitle
+				if len(row.ItsApprovalAlsoApprovesInTheSameSession) > 0 {
+					rule += "; also approves in the same session: " + strings.Join(row.ItsApprovalAlsoApprovesInTheSameSession, ", ")
+				}
+				if row.StartsAServerReplacement {
+					rule += "; starts a server replacement"
+				}
+				lines = append(lines, fmt.Sprintf("    %-*s  %s", nameWidth, label, rule))
+			}
 		}
 	}
 	return lines
 }
 
-// Text is the kind's setting in one line, as show and
-// check-whether-a-playbook-needs-a-person print it.
+// Text is the kind's setting in one line.
 func (row ActionKindAgentPlaybookRule) Text() string {
-	line := fmt.Sprintf("%s (%s): %s (%s)", row.ActionKindTitle, row.ActionKind, row.RuleTitle, row.Rule)
+	line := fmt.Sprintf("%s: %s", row.ActionKindTitle, row.RuleTitle)
 	if row.ChangedAt == nil {
 		return line + "; " + unsetActionKindNote(row.ActionKind) + "."
 	}
-	return line + fmt.Sprintf("; changed by %s at %s.", row.ChangedBy, commandTime(*row.ChangedAt))
+	return line + "."
 }

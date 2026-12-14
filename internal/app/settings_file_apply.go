@@ -344,7 +344,9 @@ func (view SettingsFileView) FailedParts() []string {
 	return failed
 }
 
-// Text is the view as the commands print it.
+// Text is the view as the commands print it: Problems and Failed first, then
+// Applied (with aligned columns), and omitted/unchanged optional parts
+// collapsed into concise summary lines.
 func (view SettingsFileView) Text() string {
 	lines := []string{"Settings file: " + view.SettingsFile}
 	if view.FirstCommentLine != "" {
@@ -356,30 +358,40 @@ func (view SettingsFileView) Text() string {
 	if len(view.RestartedFor) > 0 {
 		lines = append(lines, "Restarted MMHotline first, because these keys change only when it restarts: "+strings.Join(view.RestartedFor, ", ")+".")
 	}
-	for _, problem := range view.Problems {
-		lines = append(lines, problem.String())
+	if len(view.Problems) > 0 {
+		lines = append(lines, "", "Problems:")
+		for _, problem := range view.Problems {
+			lines = append(lines, "  "+problem.String())
+		}
 	}
+
+	var failed, neverApplied, applied, leftOut []SettingsFilePartOutcome
 	unchangedParts := 0
 	for _, part := range view.Parts {
 		switch part.State {
+		case "failed":
+			failed = append(failed, part)
+		case "never_applied":
+			neverApplied = append(neverApplied, part)
 		case "applied":
 			if part.LeftOutOfTheSettingsFile {
-				lines = append(lines, part.Part+": not set up, because the settings file leaves it out.")
-			} else if view.LastAppliedAt != nil {
-				lines = append(lines, fmt.Sprintf("%s: applied at %s.", part.Part, commandTime(*part.AppliedAt)))
+				leftOut = append(leftOut, part)
 			} else {
-				lines = append(lines, part.Part+": applied.")
+				applied = append(applied, part)
 			}
 		case "unchanged":
-			// An unchanged part with notes keeps its line, so the notes stay under it.
+			// An unchanged part with notes stays visible so its notes stay under it.
 			if len(part.Notes) > 0 {
-				lines = append(lines, part.Part+": unchanged.")
+				applied = append(applied, part)
 			} else {
 				unchangedParts++
 			}
-		case "never_applied":
-			lines = append(lines, part.Part+": not applied yet.")
-		case "failed":
+		}
+	}
+
+	if len(failed) > 0 {
+		lines = append(lines, "", "Failed:")
+		for _, part := range failed {
 			kept := "No value has ever applied for the settings file part, so the part is not set."
 			if part.LeftOutOfTheSettingsFile {
 				kept = "It stays not set up, as before."
@@ -391,20 +403,75 @@ func (view SettingsFileView) Text() string {
 					kept = known.failedButApplied
 				}
 			}
-			lines = append(lines, fmt.Sprintf("%s: did not apply: %s. %s", part.Part, strings.TrimSuffix(part.FailureReason, "."), kept))
-		}
-		for _, note := range part.Notes {
-			lines = append(lines, "  "+note.String())
+			lines = append(lines, fmt.Sprintf("  %s: did not apply: %s. %s", part.Part, strings.TrimSuffix(part.FailureReason, "."), kept))
+			for _, note := range part.Notes {
+				lines = append(lines, "    "+note.String())
+			}
 		}
 	}
-	// One line for all unchanged parts keeps the changed parts easy to see;
-	// the JSON output still lists every part.
+
+	if len(neverApplied) > 0 {
+		width := maxSettingsPartWidth(neverApplied)
+		lines = append(lines, "", "Not applied yet:")
+		for _, part := range neverApplied {
+			lines = append(lines, fmt.Sprintf("  %-*s  not applied yet.", width, part.Part))
+			for _, note := range part.Notes {
+				lines = append(lines, "    "+note.String())
+			}
+		}
+	}
+
+	if len(applied) > 0 {
+		width := maxSettingsPartWidth(applied)
+		lines = append(lines, "", "Applied:")
+		for _, part := range applied {
+			status := "applied."
+			if part.State == "unchanged" {
+				status = "unchanged."
+			} else if view.LastAppliedAt != nil && part.AppliedAt != nil {
+				status = "applied at " + commandTime(*part.AppliedAt) + "."
+			}
+			lines = append(lines, fmt.Sprintf("  %-*s  %s", width, part.Part, status))
+			for _, note := range part.Notes {
+				lines = append(lines, "    "+note.String())
+			}
+		}
+	}
+
+	var summary []string
+	if len(leftOut) > 0 {
+		var names []string
+		var notes []string
+		for _, part := range leftOut {
+			names = append(names, part.Part)
+			for _, note := range part.Notes {
+				notes = append(notes, "  "+note.String())
+			}
+		}
+		summary = append(summary, fmt.Sprintf("Not set up (left out of the settings file, %d): %s.", len(names), strings.Join(names, ", ")))
+		summary = append(summary, notes...)
+	}
 	if unchangedParts == 1 {
-		lines = append(lines, "1 part unchanged.")
+		summary = append(summary, "1 part unchanged.")
 	} else if unchangedParts > 1 {
-		lines = append(lines, fmt.Sprintf("%d parts unchanged.", unchangedParts))
+		summary = append(summary, fmt.Sprintf("%d parts unchanged.", unchangedParts))
+	}
+	if len(summary) > 0 {
+		lines = append(lines, "")
+		lines = append(lines, summary...)
 	}
 	return strings.Join(lines, "\n")
+}
+
+func maxSettingsPartWidth(parts []SettingsFilePartOutcome) int {
+	const maxAlignWidth = 48
+	width := 0
+	for _, part := range parts {
+		if len(part.Part) <= maxAlignWidth && len(part.Part) > width {
+			width = len(part.Part)
+		}
+	}
+	return width
 }
 
 // restartKeysThatDiffer names the server keys whose values differ.

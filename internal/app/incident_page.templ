@@ -164,7 +164,7 @@ templ incidentBody(frame pageFrame, page incidentPage) {
 										{ frame.Clock(event.At) }
 									}
 								</time><span class="dot"></span>
-								<div>{ event.Text }@incidentEventReached(event.Reached)@incidentEventAgain(frame, event)@incidentEventNote(event.Note)@incidentEventAlert(event)</div>
+								<div>{ event.Text }@incidentEventReached(event.Reached)@incidentEventAgain(frame, event)@incidentEventNote(event.Note)@incidentEventAlert(event)@incidentEventPlaybookRunOutput(event)</div>
 							</li>
 						}
 					</ol>
@@ -372,6 +372,15 @@ templ incidentEventAlert(event incidentEvent) {
 				The alert
 			}
 		</a>
+	}
+}
+
+templ incidentEventPlaybookRunOutput(event incidentEvent) {
+	if event.PlaybookRunOutput != "" {
+		<details class="more" open?={ event.PlaybookRunOutputOpen }>
+			<summary>Playbook run output</summary>
+			<div class="body"><pre>{ event.PlaybookRunOutput }</pre></div>
+		</details>
 	}
 }
 

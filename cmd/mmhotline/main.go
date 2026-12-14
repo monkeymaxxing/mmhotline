@@ -126,7 +126,51 @@ func main() {
 	os.Exit(exitCode(err))
 }
 
-const usage = "usage: mmhotline install\n       mmhotline setup --state-dir DIR --settings-file FILE\n       mmhotline serve --state-dir DIR --settings-file FILE --command-socket PATH\n       mmhotline settings check --settings-file FILE [--json]\n       mmhotline settings apply|show [--command-socket PATH] [--json]\n       mmhotline triage-agent show|check-sign-in|run-software-review|run-auto-update [--command-socket PATH] [--json]\n       mmhotline triage-agent usage --since TIME [--command-socket PATH] [--json]\n       sudo mmhotline triage-agent check-preparation [--json]\n       mmhotline triage-agent request-playbook-run|report|review-commit|propose-change [--json] (inside a triage agent run only)\n       mmhotline triage-agent ssh-proxy HOST PORT (inside a triage agent run only; SSH runs it)\n       mmhotline triage-agent ssh SSH_ARGUMENTS (inside a triage agent run only; the agent's ssh runs it)\n       mmhotline review-agent show|check-sign-in [--command-socket PATH] [--json]\n       mmhotline agent-playbook-rules show|check-whether-a-playbook-needs-a-person [--command-socket PATH] [--json]\n       mmhotline sending-services list [--command-socket PATH] [--json]\n       sudo mmhotline connect-pushover [--settings-file FILE] [--command-socket PATH]\n       mmhotline people list|create-sign-in-link [--command-socket PATH] [--json]\n       mmhotline contact-methods list|add|change|remove|send-test [--command-socket PATH] [--json]\n       mmhotline alert-sources list [--command-socket PATH] [--json]\n       mmhotline schedules show|preview [--command-socket PATH] [--json]\n       mmhotline down-alarm show|send-test [--command-socket PATH] [--json]\n       mmhotline status-page show|post|resolve|edit|delete [--command-socket PATH] [--json]\n       mmhotline status-page set-up --cloudflare-account-id ID --host-name HOST --cloudflare-api-token-file FILE|- [--json] (on a laptop)\n       mmhotline incidents list|show|send-test-sos|claim|resolve [--command-socket PATH] [--json]\n       mmhotline alerts list [--command-socket PATH] [--json]\n       mmhotline triage-sessions list|show [--command-socket PATH] [--json]\n       mmhotline approval-requests list|show [--command-socket PATH] [--json]\n       mmhotline commit-reviews check|trust-through|mark-reviewed|list|show [--command-socket PATH] [--json]\n       mmhotline proposals list|show|approve|dismiss|prepare [--command-socket PATH] [--json]\n       mmhotline system-summary record|remove-check|preview|send-now [--command-socket PATH] [--json]\n       mmhotline backup check-uploads [--json]\n       mmhotline version [--json]\n       mmhotline --help\n       mmhotline COMMAND --help"
+const usage = `usage: mmhotline <command> [flags]
+
+Incidents, alerts & approvals:
+  incidents             list|show|send-test-sos|claim|resolve   Inspect, claim, resolve, or test SOS incidents
+  alerts                list                                    List alerts with filters
+  approval-requests     list|show                               Inspect playbook runs waiting for a person
+  commit-reviews        check|trust-through|mark-reviewed|list|show
+                                                                Check and review systems repository commits
+  proposals             list|show|approve|dismiss|prepare       Review and apply recommended changes
+  system-summary        record|remove-check|preview|send-now    Manage and send periodic system summaries
+
+Triage & review agents:
+  triage-agent          show|check-sign-in|run-software-review|run-auto-update|usage
+                                                                Inspect and run the triage agent
+  triage-agent          check-preparation                       Check agent sandbox preparation (run with sudo)
+  triage-sessions       list|show                               List and inspect triage sessions
+  review-agent          show|check-sign-in                      Inspect and test the review agent
+  agent-playbook-rules  show|check-whether-a-playbook-needs-a-person
+                                                                Inspect playbook approval rules
+
+On-call, people & notifications:
+  schedules             show|preview                            Show who is on call now and saved schedules
+  people                list|create-sign-in-link                List team members and create sign-in links
+  contact-methods       list|add|change|remove|send-test        Manage notification contact methods
+  sending-services      list                                    List configured sending services
+  connect-pushover                                              Connect Pushover interactively (run with sudo)
+  alert-sources         list                                    List alert sources and check-in state
+  down-alarm            show|send-test                          Inspect and test the MMHotline-down alarm
+  status-page           show|post|resolve|edit|delete|set-up    Inspect, post to, or set up the status page
+
+Server setup & configuration:
+  settings              check|apply|show|set-secret             Validate, apply, inspect, or set secrets in settings
+  install                                                       Install MMHotline on a server
+  setup                 --state-dir DIR --settings-file FILE    Initialize MMHotline state directory
+  serve                 --state-dir DIR --settings-file FILE --command-socket PATH
+                                                                Run the MMHotline service
+  backup                check-uploads                           Verify uploaded database backups
+  version                                                       Print build version and revision
+
+Inside a triage agent run only:
+  triage-agent          request-playbook-run|report|review-commit|propose-change
+  triage-agent          ssh-proxy HOST PORT | ssh SSH_ARGUMENTS
+
+Most commands accept [--command-socket PATH] [--json].
+Run "mmhotline COMMAND --help" or "mmhotline COMMAND ACTION --help" for details.`
 
 // settingsFileOwners are the owners a settings file may have: root on a
 // server, which runs MMHotline only on Linux, and on a development machine
@@ -169,7 +213,7 @@ func run(args []string) error {
 		return runManagementCommand(args[0], args[1:])
 	}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-help") {
-		fmt.Println(usage)
+		printText(usage)
 		return nil
 	}
 	if len(args) == 0 || (args[0] != "setup" && args[0] != "serve") {

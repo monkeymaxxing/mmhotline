@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -94,13 +95,17 @@ func (alert CommandAlert) Line() string {
 	return line
 }
 
-// Text is the alert's line with its message, its alert source, and its page.
+// Text is the alert's line with a concise preview of its message, its alert
+// source, and its page. Long multi-line alert bodies are capped so listing
+// up to 100 alerts stays scannable; --json and the web page carry the full body.
 func (alert CommandAlert) Text() string {
 	text := alert.Line() + "\n  Alert source: " + alert.AlertSourceID + ". Page: " + alert.PageURL
 	if alert.PassedOverForTheRunLimit {
 		text += "\n  " + runLimitPassedOverLine
 	}
-	text += "\n  " + indentedText(alert.Message, "  ")
+	if preview := previewAlertMessage(alert.Message); preview != "" {
+		text += "\n  " + indentedText(preview, "  ")
+	}
 	if alert.Notes != "" {
 		text += "\n  Note: " + alert.Notes
 	}
@@ -111,4 +116,36 @@ func (alert CommandAlert) Text() string {
 		text += "\n  " + gap
 	}
 	return text
+}
+
+const (
+	maxAlertListMessageLines = 3
+	maxAlertListLineRunes    = 240
+)
+
+func previewAlertMessage(message string) string {
+	trimmed := strings.TrimRight(message, "\n")
+	if trimmed == "" {
+		return ""
+	}
+	rawLines := strings.Split(trimmed, "\n")
+	omittedLines := 0
+	if len(rawLines) > maxAlertListMessageLines {
+		omittedLines = len(rawLines) - maxAlertListMessageLines
+		rawLines = rawLines[:maxAlertListMessageLines]
+	}
+	truncatedLine := false
+	for i, line := range rawLines {
+		runes := []rune(line)
+		if len(runes) > maxAlertListLineRunes {
+			rawLines[i] = string(runes[:maxAlertListLineRunes]) + "…"
+			truncatedLine = true
+		}
+	}
+	if omittedLines > 0 {
+		rawLines = append(rawLines, fmt.Sprintf("[... %s omitted; open the page or use --json for the full message ...]", countText(omittedLines, "more line", "more lines")))
+	} else if truncatedLine {
+		rawLines = append(rawLines, "[... truncated; open the page or use --json for the full message ...]")
+	}
+	return strings.Join(rawLines, "\n")
 }

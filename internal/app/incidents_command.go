@@ -199,7 +199,10 @@ func spanText(since, before time.Time) string {
 
 // Text is the incident's lines; the history and alerts follow for show.
 func (i CommandIncident) Text() string {
-	lines := []string{fmt.Sprintf("SOS incident %s: %s", i.IncidentID, i.Title), fmt.Sprintf("Status: %s. Opened at %s.", incidentStatusLabel(i.Status), commandTime(i.OpenedAt))}
+	lines := []string{
+		fmt.Sprintf("SOS incident %s: %s", i.IncidentID, i.Title),
+		fmt.Sprintf("Status: %s. Opened at %s.", incidentStatusLabel(i.Status), commandTime(i.OpenedAt)),
+	}
 	if i.ClaimedBy != "" {
 		lines = append(lines, fmt.Sprintf("Claimed by %s at %s.", i.ClaimedBy, commandTime(i.ClaimedAt)))
 	}
@@ -220,23 +223,71 @@ func (i CommandIncident) Text() string {
 	if i.History == nil {
 		return strings.Join(lines, "\n")
 	}
-	lines = append(lines, "Message: "+indentedText(i.Message, "  "))
 	if i.TriageSessionID != "" {
 		lines = append(lines, "Triage session: "+i.TriageSessionID)
 	}
-	lines = append(lines, "Action history:")
-	for _, entry := range i.History {
-		text := indentedText(strings.TrimSuffix(entry.Message, ".")+".", "    ")
-		if note := incidentNoteText(entry.By, entry.Note); note != "" {
-			text += " " + note
-		}
-		lines = append(lines, fmt.Sprintf("  %s %s: %s By: %s.", commandTime(entry.OccurredAt), entry.Label, text, entry.By))
+	if strings.Contains(strings.TrimRight(i.Message, "\n"), "\n") {
+		lines = append(lines, "", "Message:", "  "+indentedText(i.Message, "  "))
+	} else {
+		lines = append(lines, "", "Message: "+strings.TrimRight(i.Message, "\n"))
 	}
-	lines = append(lines, "Related alerts, newest first:")
+	lines = append(lines, "", "Action history:")
+	for idx, entry := range i.History {
+		summary, output := splitPlaybookRunOutput(entry.Message)
+		summary = strings.TrimRight(summary, "\n")
+		if summary != "" && !strings.HasSuffix(summary, ".") {
+			summary += "."
+		}
+		if note := incidentNoteText(entry.By, entry.Note); note != "" {
+			summary += " " + note
+		}
+		header := fmt.Sprintf("  %s %s (By: %s):", commandTime(entry.OccurredAt), entry.Label, entry.By)
+		multiLine := output != "" || strings.Contains(summary, "\n")
+		if multiLine {
+			if idx > 0 && lines[len(lines)-1] != "" {
+				lines = append(lines, "")
+			}
+			lines = append(lines, header)
+			if summary != "" {
+				lines = append(lines, "    "+indentedText(summary, "    "))
+			}
+			if output != "" {
+				lines = append(lines, "", "    Playbook run output:")
+				lines = append(lines, cliPlaybookRunOutputLines(output, "      ", 40)...)
+			}
+			if idx < len(i.History)-1 {
+				lines = append(lines, "")
+			}
+		} else {
+			lines = append(lines, header+" "+summary)
+		}
+	}
+	lines = append(lines, "", "Related alerts, newest first:")
 	for _, alert := range i.Alerts {
 		lines = append(lines, "  "+alert.Line())
 	}
 	return strings.Join(lines, "\n")
+}
+
+// cliPlaybookRunOutputLines indents playbook run output for CLI display,
+// keeping the trailing maxLines (where MMX puts failures and PLAY RECAP) when
+// output is very long.
+func cliPlaybookRunOutputLines(output, indent string, maxLines int) []string {
+	trimmed := strings.TrimRight(output, "\n")
+	if trimmed == "" {
+		return nil
+	}
+	raw := strings.Split(trimmed, "\n")
+	var out []string
+	if maxLines > 0 && len(raw) > maxLines {
+		omitted := len(raw) - maxLines
+		out = append(out, fmt.Sprintf("%s[... %d earlier lines omitted; use --json for the full output ...]", indent, omitted))
+		raw = raw[len(raw)-maxLines:]
+	}
+	for _, line := range raw {
+		out = append(out, indent+line)
+	}
+	return out
 }
 
 // indentedText indents the later lines of a text that has several, so they

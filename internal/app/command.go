@@ -184,7 +184,12 @@ func (r CommandResult) Text() string {
 	if r.SettingsFile != nil {
 		lines = append(lines, r.SettingsFile.Text())
 	}
-	if r.TriageAgent != nil {
+	if r.CodingAgentAutoUpdate != nil {
+		lines = append(lines, r.CodingAgentAutoUpdate.Text())
+	} else if r.TriageAgent != nil {
+		if r.TriageAgentRunID != "" {
+			lines = append(lines, "Started triage agent run "+r.TriageAgentRunID+".", "")
+		}
 		lines = append(lines, r.TriageAgent.Text())
 	}
 	if r.TriageAgentUsage != nil {
@@ -210,7 +215,10 @@ func (r CommandResult) Text() string {
 	for _, person := range r.People {
 		lines = append(lines, fmt.Sprintf("%s (%s) is %s.", person.Name, person.SignInEmailAddress, person.Role))
 	}
-	for _, c := range r.ContactMethods {
+	for idx, c := range r.ContactMethods {
+		if idx > 0 {
+			lines = append(lines, "")
+		}
 		owner := c.SignInEmailAddress
 		if c.SharedWithTeam {
 			owner = "the team"
@@ -222,49 +230,71 @@ func (r CommandResult) Text() string {
 				test += ": " + c.LastTestMessage.DeliveryStateExplanation
 			}
 		}
-		lines = append(lines, fmt.Sprintf("Contact method %s belongs to %s.\nContact method type: %s. Sends to: %s. Alert severities: %s.\nSend while unavailable or muted: %t. System summaries: %t. Last test message: %s.", c.ContactMethodID, owner, c.ContactMethodType, c.SendsTo, strings.Join(c.AlertSeverities, ","), c.SendWhileUnavailableOrMuted, c.ReceiveSystemSummary, test))
+		lines = append(lines,
+			fmt.Sprintf("Contact method %s belongs to %s:", c.ContactMethodID, owner),
+			fmt.Sprintf("  Contact method type: %s. Sends to: %s. Alert severities: %s.", c.ContactMethodType, c.SendsTo, strings.Join(c.AlertSeverities, ",")),
+			fmt.Sprintf("  Send while unavailable or muted: %t. System summaries: %t.", c.SendWhileUnavailableOrMuted, c.ReceiveSystemSummary),
+			fmt.Sprintf("  Last test message: %s.", test),
+		)
 		if c.PushoverEmergencyTest != nil {
-			lines = append(lines, c.PushoverEmergencyTest.Explanation)
+			lines = append(lines, "  "+c.PushoverEmergencyTest.Explanation)
 		}
 		if c.PushoverAcknowledgementProblem != "" {
-			lines = append(lines, "Problem: "+c.PushoverAcknowledgementProblem)
+			lines = append(lines, "  Problem: "+c.PushoverAcknowledgementProblem)
 		}
 	}
-	for _, s := range r.AlertSources {
+	for idx, s := range r.AlertSources {
+		if idx > 0 {
+			lines = append(lines, "")
+		}
 		status := "active"
 		if !s.Active {
 			status = "disabled"
 		}
-		lines = append(lines, fmt.Sprintf("Alert source %s (%s) is %s.", s.Name, s.AlertSourceID, status), "Intake URL: "+s.IntakeURL, "Check-in URL: "+s.CheckInURL)
+		lines = append(lines, fmt.Sprintf("Alert source %s (%s) is %s.", s.Name, s.AlertSourceID, status), "  Intake URL: "+s.IntakeURL, "  Check-in URL: "+s.CheckInURL)
 		checkIns := s.CheckInState
 		if checkIns.Expected {
-			lines = append(lines, fmt.Sprintf("Last check-in received: %s. Sent from server: %s.", commandTime(checkIns.LastCheckInAt), checkIns.SentByNodeName))
+			lines = append(lines, fmt.Sprintf("  Last check-in received: %s. Sent from server: %s.", commandTime(checkIns.LastCheckInAt), checkIns.SentByNodeName))
 		} else {
-			lines = append(lines, "No check-in has arrived yet. MMHotline starts watching for missing check-ins when the first check-in arrives.")
+			lines = append(lines, "  No check-in has arrived yet. MMHotline starts watching for missing check-ins when the first check-in arrives.")
 		}
 		warning := "Warn after " + plural(checkIns.WarnAfterNoCheckInForMinutes, "minute") + " without a check-in."
 		if checkIns.WarnAfterNoCheckInForMinutes == 0 {
 			warning = "No warning for missing check-ins."
 		}
-		lines = append(lines, fmt.Sprintf("Last heard from the alert source: %s. %s Wake the person on call (SOS) after %s without a check-in.", commandTime(checkIns.LastHeardAt), warning, plural(checkIns.SOSAfterNoCheckInForMinutes, "minute")))
+		lines = append(lines, fmt.Sprintf("  Last heard from the alert source: %s. %s Wake the person on call (SOS) after %s without a check-in.", commandTime(checkIns.LastHeardAt), warning, plural(checkIns.SOSAfterNoCheckInForMinutes, "minute")))
 		for _, secret := range s.SigningSecrets {
-			lines = append(lines, fmt.Sprintf("Signing secret %s was created at %s.", secret.SigningSecretID, commandTime(secret.CreatedAt)))
+			lines = append(lines, fmt.Sprintf("  Signing secret %s was created at %s.", secret.SigningSecretID, commandTime(secret.CreatedAt)))
 		}
 		for _, node := range s.CheckInState.NodesInWholeNodeMaintenance {
-			lines = append(lines, fmt.Sprintf("Server %s is in maintenance until %s, started by %s: %s.", node.NodeName, commandTime(node.MaintenanceUntil), node.StartedBy, node.Reason))
+			lines = append(lines, fmt.Sprintf("  Server %s is in maintenance until %s, started by %s: %s.", node.NodeName, commandTime(node.MaintenanceUntil), node.StartedBy, node.Reason))
 		}
 		if downtime := s.CheckInState.PlannedDowntime; downtime != nil {
-			lines = append(lines, downtime.Text())
+			lines = append(lines, "  "+downtime.Text())
 		}
 	}
 	if s := r.ScheduleState; s != nil {
-		lines = append(lines, fmt.Sprintf("Active schedule type: %s. Schedule revision: %d.", s.ActiveScheduleType, s.Revision))
-		lines = append(lines, "Time to claim before MMHotline escalates: "+plural(s.EscalateIfUnclaimedAfterMinutes, "minute")+". Each escalation step waits this long for a claim before the next escalation step starts.")
-		for _, c := range s.ScheduleConfigurations {
-			lines = append(lines, c.Text())
-		}
 		if s.OnCallNow != nil {
-			lines = append(lines, s.OnCallNow.Text())
+			lines = append(lines, s.OnCallNow.Text(), "")
+		}
+		lines = append(lines,
+			"Active schedule:",
+			fmt.Sprintf("  Active schedule type: %s. Schedule revision: %d.", s.ActiveScheduleType, s.Revision),
+			"  Time to claim before MMHotline escalates: "+plural(s.EscalateIfUnclaimedAfterMinutes, "minute")+". Each escalation step waits this long for a claim before the next escalation step starts.",
+		)
+		var inactive []ScheduleFile
+		for _, c := range s.ScheduleConfigurations {
+			if c.ScheduleType == s.ActiveScheduleType {
+				lines = append(lines, "  "+indentedText(c.Text(), "  "))
+			} else {
+				inactive = append(inactive, c)
+			}
+		}
+		if len(inactive) > 0 {
+			lines = append(lines, "", "Other saved schedules (inactive; use --json for full details):")
+			for _, c := range inactive {
+				lines = append(lines, fmt.Sprintf("  %s (%s)", c.ScheduleType, c.TimeZone))
+			}
 		}
 	}
 	for _, change := range r.Preview {
@@ -314,16 +344,26 @@ func (r CommandResult) Text() string {
 	if r.CommitCheck != nil {
 		lines = append(lines, r.CommitCheck.text()...)
 	}
-	for _, review := range r.CommitReviews {
-		lines = append(lines, commitReviewText(review)...)
-		lines = append(lines, "")
+	if len(r.CommitReviews) > 0 {
+		lines = append(lines, "Waiting for review:")
+		for idx, review := range r.CommitReviews {
+			if idx > 0 {
+				lines = append(lines, "")
+			}
+			lines = append(lines, commitReviewText(review)...)
+		}
 	}
 	if len(r.CommitsTheTriageAgentApproved) > 0 {
-		lines = append(lines, "Commits the triage agent approved, newest first:", "")
-	}
-	for _, review := range r.CommitsTheTriageAgentApproved {
-		lines = append(lines, commitReviewText(review)...)
-		lines = append(lines, "")
+		if len(lines) > 0 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, "Commits the triage agent approved, newest first:")
+		for idx, review := range r.CommitsTheTriageAgentApproved {
+			if idx > 0 {
+				lines = append(lines, "")
+			}
+			lines = append(lines, commitReviewText(review)...)
+		}
 	}
 	if r.CommitReview != nil {
 		lines = append(lines, commitReviewText(*r.CommitReview)...)
@@ -337,7 +377,7 @@ func (r CommandResult) Text() string {
 	if len(r.OpenProposals) > 0 {
 		lines = append(lines, "Open proposals:")
 		for _, prop := range r.OpenProposals {
-			line := fmt.Sprintf("- %s [%s | %s] %s", prop.ID, prop.Status, prop.Recommendation, prop.Title)
+			line := fmt.Sprintf("  - %s [%s | %s] %s", prop.ID, prop.Status, prop.Recommendation, prop.Title)
 			if link := systemSummaryPageLink(r.WebURL, prop.URL()); link != "" {
 				line += " " + link
 			}
@@ -345,11 +385,15 @@ func (r CommandResult) Text() string {
 		}
 	}
 	if len(r.DecidedProposals) > 0 {
+		if len(lines) > 0 {
+			lines = append(lines, "")
+		}
 		lines = append(lines, "Recent proposals:")
 		for _, prop := range r.DecidedProposals {
-			lines = append(lines, fmt.Sprintf("- %s [%s] %s", prop.ID, prop.Status, prop.Title))
+			lines = append(lines, fmt.Sprintf("  - %s [%s] %s", prop.ID, prop.Status, prop.Title))
 		}
 	}
+	skipMessage := false
 	if p := r.Proposal; p != nil {
 		lines = append(lines,
 			"Proposal: "+p.ID,
@@ -370,18 +414,28 @@ func (r CommandResult) Text() string {
 				lines = append(lines, "Limit: "+p.LimitNodes)
 			}
 		}
-		lines = append(lines, "", "Summary:", p.Summary)
+		lines = append(lines, "", "Summary:", "  "+indentedText(p.Summary, "  "))
 		if p.Diff != "" {
-			lines = append(lines, "", "Diff:", p.Diff)
+			lines = append(lines, "", "Diff:", "  "+indentedText(p.Diff, "  "))
 		}
 		if p.ApplyError != "" {
-			lines = append(lines, "", "Apply error:", p.ApplyError)
+			lines = append(lines, "", "Apply error:", "  "+indentedText(p.ApplyError, "  "))
 		}
 		if p.ApplyOutput != "" {
-			lines = append(lines, "", "Playbook output:", p.ApplyOutput)
+			lines = append(lines, "", "Playbook run output:")
+			lines = append(lines, cliPlaybookRunOutputLines(p.ApplyOutput, "  ", 80)...)
 		}
+		skipMessage = r.Message == p.Title
 	}
-	lines = append(lines, r.Message)
+	if r.Message != "" && !skipMessage {
+		if len(lines) > 0 && lines[len(lines)-1] != "" {
+			lines = append(lines, "")
+		}
+		lines = append(lines, r.Message)
+	}
+	for len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
 	return strings.Join(lines, "\n")
 }
 func displaySignInEmailAddress(signInEmailAddress string) string {

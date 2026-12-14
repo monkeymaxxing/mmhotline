@@ -90,6 +90,10 @@ type incidentEvent struct {
 	// last at LastAgain.
 	Again     int
 	LastAgain time.Time
+	// PlaybookRunOutput is MMX output split out of Text so the timeline
+	// renders it in a collapsible <details><pre> block instead of inline prose.
+	PlaybookRunOutput     string
+	PlaybookRunOutputOpen bool
 }
 
 // incidentPeople is the People panel: who is on call, whom the incident woke,
@@ -638,6 +642,18 @@ func (r incidentReader) history(audit []IncidentAction, alerts []Alert, deliveri
 			// "Approved …", "Refused …: reason", "Stopped …": the
 			// member's own words follow their name.
 			event.Tone, event.Text = "person", r.actor(action)+" "+lowerFirst(action.Message)
+		}
+		if summary, output := splitPlaybookRunOutput(event.Text); output != "" {
+			event.Text = summary
+			event.PlaybookRunOutput = output
+			event.PlaybookRunOutputOpen = playbookRunSummaryFailed(summary)
+			if event.Tone == "" {
+				if event.PlaybookRunOutputOpen {
+					event.Tone = "warn"
+				} else {
+					event.Tone = "agent"
+				}
+			}
 		}
 		events = append(events, event)
 	}

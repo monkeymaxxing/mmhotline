@@ -146,7 +146,7 @@ func TestCheckWhetherAPlaybookNeedsAPersonShowsWhatTheAgentPlaybookRulesDecide(t
 	for _, line := range []string{
 		"\nChecked " + checkedRestartPostgres + " in the inventory “production” at commit " + commit + " of MMHotline's copy of the systems repository.\n",
 		"\n  restart_postgres/task_1 on db01: systemd_service; Start or restart a service\n",
-		"\n  Start or restart a service (start_or_restart_a_service): Act, then report (act_then_report); changed by ",
+		"\n  Start or restart a service: Act, then report.\n",
 		"\nTasks on services whose changes a person must approve:\n  restart_postgres/task_1 (systemd_service) restarts pgautofailover.service on db01, which is on the list of services whose changes a person must approve\n",
 		// What did not happen.
 		"\nMMHotline checked the playbook as it checks a triage agent's request to run it, and changed nothing: it ran only mmx explain, and recorded no request, asked for no approval, sent no alert, and ran no playbook.",
