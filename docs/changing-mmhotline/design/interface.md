@@ -374,7 +374,7 @@ For a silent server, first show
 "Silent: the server's last report arrived at 09:50" (or "Silent: no report
 since the server joined" when no report has arrived), and prefix each
 last-known check heading with "Last known: ". Group checks that share a check
-key under one plain heading — preferring `what_is_checked` when the fleet view
+key under one plain heading - preferring `what_is_checked` when the fleet view
 supplies it, otherwise humanizing the check slug (for example,
 `disk/root_disk_usage` reads "Root disk usage" and
 `systemd_units/no_systemd_unit_has_failed` reads "No systemd unit has failed"),
@@ -439,7 +439,7 @@ a typing mistake never hides an item:
 - a `done` setup item whose current time reaches or passes `verified_at`
   plus `verify_again_every` needs a person as "Open again", with "Last
   verified 19 Oct 04:12; due again since 26 Oct 04:12 (every 7d).";
-- any item MMHotline cannot read needs a person as open, with the reason —
+- any item MMHotline cannot read needs a person as open, with the reason,
   across every `part` and `state`: a `state` other than `open`, `done`,
   `deviated`, or `not_applicable`, a `part` other than `setup` or
   `later_when_it_happens`, an unreadable non-empty `verified_at` on any
@@ -581,8 +581,8 @@ heading) and links to “View triage report” and “Triage session”. Below t
 come severity, receipt time, meaning, and the alert's effect on a named
 incident. A late alert names the sender's event time and receipt time in the
 team's time zone, and the delay in minutes. “Full alert message” folds the raw
-message—closed by default when a triage agent summary is shown, and open
-otherwise—and “Alert IDs and sender details” folds “Original alert title” (when
+message (closed by default when a triage agent summary is shown, and open
+otherwise) and "Alert IDs and sender details" folds "Original alert title" (when
 it differs from the display title), “Alert ID”, “Alert source ID”, “Sender
 alert ID”, and “Sender incident key”. These facts stay available without
 crowding the alert's outcome. An unmatched resolution says no unresolved SOS

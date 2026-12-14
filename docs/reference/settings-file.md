@@ -653,7 +653,7 @@ review_webhook:
 | Fact | Value |
 | --- | --- |
 | Required | Optional. Mutually exclusive with `review_agent`. Leaving both out removes any saved reviewer setup. |
-| Keys | `url` (required `https://` public internet URL), `bearer_token` (required secret sent as `Authorization: Bearer`), `custom_rules` (optional, up to 20 plain-English rules of at most 500 characters each), `timeout_seconds` (optional, default 15, range 5–60). |
+| Keys | `url` (required `https://` public internet URL), `bearer_token` (required secret sent as `Authorization: Bearer`), `custom_rules` (optional, up to 20 plain-English rules of at most 500 characters each), `timeout_seconds` (optional, default 15, range 5-60). |
 | Applies | Together with `review_agent` as one atomic part (`review_agent, review_webhook`), after `POST {"kind":"setup_test"}` returns `HTTP 200` with `{"ok":true}`. |
 | Decision | Strictly fail-closed: only `HTTP 200` with `{"decision":"approve"}` allows the playbook to proceed; `{"decision":"refuse",...}` counts toward the 3-refusal escalation limit; any error, timeout, or unknown response sends the request straight to a person. |
 

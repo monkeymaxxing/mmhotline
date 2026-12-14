@@ -723,7 +723,7 @@ costs nothing.
 
 When missing, `mmhotline.db` is created through the same setup operation as
 `mmhotline setup --state-dir DIR --settings-file FILE`, with the settings
-file's `team_name`: valid UTF-8 containing 1–100 Unicode code points after
+file's `team_name`: valid UTF-8 containing 1-100 Unicode code points after
 trimming surrounding space.
 Existing state stays; a changed `team_name` applies with `settings apply`.
 Direct setup refuses to replace existing state. Neither `install` nor

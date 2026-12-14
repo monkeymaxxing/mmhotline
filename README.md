@@ -64,7 +64,7 @@ often set this up too, because one line does it:
 curl -X POST -d '{"text":"myapp does not answer on app01"}' "$SLACK_WEBHOOK_URL"
 ```
 
-The message reaches everyone and wakes no one. At 3 AM, nobody reads the
+The message goes to everyone in the channel, but it wakes nobody up. At 3 AM, nobody reads the
 channel. In the daytime, each person who reads the message can think that
 somebody else has it. Nobody can see whether anyone is working on the
 problem. And when the first person does not react, nothing else happens.
@@ -288,9 +288,10 @@ account, so the page stays up when your servers are down.
 
 ### A quiet periodic check-in and 1-click recommendations
 
-A quiet system is easy to forget until something goes wrong. The optional
-`system_summary` section in the settings file sends one calm wrap-up on the
-cadence you pick (every 7 days by default, or any interval from 1 to 365 days),
+When a system runs quietly for weeks, it helps to see proof that backups and
+checks are still working. The optional `system_summary` section in the settings
+file sends one calm wrap-up on the cadence you pick (every 7 days by default, or
+any interval from 1 to 365 days),
 through whichever non-voice contact methods each person chooses (Pushover
 silently with no sound, email, Slack, Telegram, or an outgoing webhook; never
 phone calls). MMHotline gathers verified facts about server health, scheduled

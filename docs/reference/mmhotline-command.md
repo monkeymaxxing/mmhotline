@@ -1969,7 +1969,7 @@ until 09:07.
 | --- | --- |
 | `schedule_type` | `day_of_week`, `hour_of_day`, `weekly_rotation`, or `custom_schedule_code` |
 | `time_zone` | An IANA time zone name, such as `America/New_York` |
-| `handoff_hour`, `handoff_minute` | The local handoff time, 0–23 and 0–59; daily and weekly schedules |
+| `handoff_hour`, `handoff_minute` | The local handoff time, 0-23 and 0-59; daily and weekly schedules |
 | `assignment_sign_in_email_addresses` | Seven daily slots, Sunday first, or 24 hourly slots, midnight first. An empty address means nobody is scheduled first for an SOS then. Empty for rotation and custom |
 | `rotation_sign_in_email_addresses` | The rotation, in order; empty for other types |
 | `handoff_weekday` | Sunday `0` to Saturday `6`; weekly rotation |

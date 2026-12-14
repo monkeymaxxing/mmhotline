@@ -2482,8 +2482,8 @@ an SOS keeps the shorter, claimable wait.
 Info alerts are unchanged, and an SOS keeps
 [its own wait](#an-sos-waits-for-the-agent). A `resolved-warn` alert sends
 nothing when every warning it resolves in the current incident cycle was held
-and never reached `warn` subscribers—either resolved while held, or taken over
-only by an `info` report of the triage agent—so people whose phones never
+and never reached `warn` subscribers (either resolved while held, or taken over
+only by an `info` report of the triage agent), so people whose phones never
 buzzed for the warning do not get a surprise resolved notification. When any
 warning in the cycle was delivered, taken over by a `warn` or `sos` report, or
 taken over by a playbook run request, the `resolved-warn` notification goes
@@ -4965,7 +4965,7 @@ the rule, never loosen it.
   `{"kind":"setup_test"}`. MMHotline verifies TLS, refuses redirects, enforces
   public internet addresses at connection time (`publicInternetClient`), caps
   the response at 64 KiB, enforces one request context deadline across connect,
-  headers, and body read (`timeout_seconds`, default 15, range 5–60), and
+  headers, and body read (`timeout_seconds`, default 15, range 5-60), and
   saves `review_webhook_setup` only on `HTTP 200` with JSON `{"ok":true}`.
 - **Playbook review request:** `POST <url>` with JSON payload capped at
   256 KiB (`maximumReviewPromptBytes`, never truncated):

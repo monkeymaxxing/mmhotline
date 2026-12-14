@@ -148,7 +148,7 @@ keep their UTC format: “Happened at 14:02 UTC. Received at 14:31 UTC
 
 Validate title/message types and lengths, request size, content type, and
 severity before admission. The body limit is 64 KiB, which holds a 16 KiB
-message. A title is required and has 1–256 Unicode characters; the message is
+message. A title is required and has 1-256 Unicode characters; the message is
 a required string of at most 16 KiB in UTF-8 and may be empty. Optional
 `sender_alert_id` and `sender_incident_key` fields are nonempty UTF-8 strings
 of at most 256 bytes each. Optional `happened_at` is an RFC 3339 time. The

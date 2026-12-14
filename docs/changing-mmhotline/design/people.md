@@ -10,7 +10,7 @@ sign-in email address is the address the person's Cloudflare Access login gives
 email address and stores the address in lower case.
 
 Each active member's sign-in email address is unique among active members.
-A sign-in email address has 3–254
+A sign-in email address has 3-254
 characters, exactly one `@` with text on both sides, and no spaces or control
 characters. MMHotline sends no mail to the sign-in email address.
 MMHotline only compares the stored sign-in email address with the address a
@@ -18,7 +18,7 @@ sign-in names. The sign-in
 email address requirements check address shape, not deliverability.
 
 The name says "sign-in" because an email contact method's address already
-uses `--email-address`. Names contain 1–100 Unicode characters after
+uses `--email-address`. Names contain 1-100 Unicode characters after
 trimming surrounding space. Roles are
 `administrator` and `member`.
 
@@ -56,7 +56,7 @@ conflicts over taking on-call.
 
 `mmhotline setup --state-dir DIR --settings-file FILE`, and `install` on a
 server, create `mmhotline.db` with one `team_info` row containing the settings
-file's `team_name`, 1–100 Unicode characters after trimming surrounding
+file's `team_name`, 1-100 Unicode characters after trimming surrounding
 space. Setup refuses to replace existing state and creates no person.
 
 The settings file's `people` lists everyone who uses MMHotline, with at least
