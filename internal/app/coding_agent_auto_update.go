@@ -74,8 +74,10 @@ const (
 	autoUpdateStatusRolledBack  = "rolled_back"
 	autoUpdateStatusFailed      = "failed"
 
-	autoUpdateAPITimeout                        = 30 * time.Second
-	maxGitHubReleasesResponseBytes              = 10 << 20
+	autoUpdateAPITimeout                        = 60 * time.Second
+	maxGitHubReleasesPageBytes                  = 32 << 20
+	autoUpdateGitHubReleasesPerPage             = 25
+	autoUpdateGitHubReleasesMaxPages            = 4
 	maxChecksumAssetBytes                       = 1 << 20
 	autoUpdateTransientRetryDelay               = 6 * time.Hour
 	autoUpdateBusyRetryDelay                    = 1 * time.Minute
@@ -514,36 +516,65 @@ func (a *App) gitHubReleasesHTTPClient() *http.Client {
 	}
 }
 
-func (a *App) fetchGitHubReleases(ctx context.Context, owner, repo string) ([]githubRelease, error) {
-	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases?per_page=100", url.PathEscape(owner), url.PathEscape(repo))
-	reqCtx, cancel := context.WithTimeout(ctx, autoUpdateAPITimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, apiURL, nil)
-	if err != nil {
-		return nil, err
+func (a *App) fetchGitHubReleases(ctx context.Context, owner, repo string, minReleaseAge time.Duration, now time.Time) ([]githubRelease, error) {
+	client := a.gitHubReleasesHTTPClient()
+	var all []githubRelease
+	for page := 1; page <= autoUpdateGitHubReleasesMaxPages; page++ {
+		apiURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases?per_page=%d&page=%d", url.PathEscape(owner), url.PathEscape(repo), autoUpdateGitHubReleasesPerPage, page)
+		reqCtx, cancel := context.WithTimeout(ctx, autoUpdateAPITimeout)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, apiURL, nil)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("User-Agent", "MMHotline-Coding-Agent-Auto-Updater")
+		resp, err := client.Do(req)
+		if err != nil {
+			cancel()
+			return nil, fmt.Errorf("fetch GitHub releases for %s/%s (page %d): %w", owner, repo, page, err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			cancel()
+			return nil, fmt.Errorf("fetch GitHub releases for %s/%s (page %d): HTTP %d", owner, repo, page, resp.StatusCode)
+		}
+		limited := &io.LimitedReader{R: resp.Body, N: maxGitHubReleasesPageBytes + 1}
+		var pageReleases []githubRelease
+		decErr := json.NewDecoder(limited).Decode(&pageReleases)
+		_, _ = io.Copy(io.Discard, limited)
+		resp.Body.Close()
+		cancel()
+		if limited.N == 0 {
+			return nil, fmt.Errorf("GitHub releases page %d exceeded %d MiB limit", page, maxGitHubReleasesPageBytes/(1<<20))
+		}
+		if decErr != nil {
+			return nil, fmt.Errorf("parse GitHub releases JSON (page %d): %w", page, decErr)
+		}
+		all = append(all, pageReleases...)
+		if len(pageReleases) < autoUpdateGitHubReleasesPerPage {
+			break
+		}
+		// Stop paging once we have reached at least one non-draft, non-prerelease
+		// release older than minReleaseAge (avoiding extra GitHub API calls when
+		// recent releases already cover the cooldown window).
+		reachedOldStable := false
+		for _, rel := range pageReleases {
+			if rel.Draft || rel.Prerelease {
+				continue
+			}
+			if publishedAt, err := time.Parse(time.RFC3339, strings.TrimSpace(rel.PublishedAt)); err == nil {
+				if minReleaseAge == 0 || now.Sub(publishedAt) >= minReleaseAge {
+					reachedOldStable = true
+					break
+				}
+			}
+		}
+		if reachedOldStable {
+			break
+		}
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "MMHotline-Coding-Agent-Auto-Updater")
-	resp, err := a.gitHubReleasesHTTPClient().Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("fetch GitHub releases for %s/%s: %w", owner, repo, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetch GitHub releases for %s/%s: HTTP %d", owner, repo, resp.StatusCode)
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxGitHubReleasesResponseBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("read GitHub releases response: %w", err)
-	}
-	if len(raw) > maxGitHubReleasesResponseBytes {
-		return nil, errors.New("GitHub releases response exceeded 10 MiB limit")
-	}
-	var releases []githubRelease
-	if err := json.Unmarshal(raw, &releases); err != nil {
-		return nil, fmt.Errorf("parse GitHub releases JSON: %w", err)
-	}
-	return releases, nil
+	return all, nil
 }
 
 func parseSHA256FromDigestField(digest string) (string, bool) {
@@ -1377,14 +1408,15 @@ func (a *App) discoverAndStartCodexAutoUpdate(ctx context.Context, repoDir strin
 		return failCheck(err.Error())
 	}
 
-	releases, err := a.fetchGitHubReleases(ctx, parsedURL.Owner, parsedURL.Repo)
+	minAge := time.Duration(cfg.MinReleaseAgeHours) * time.Hour
+	releases, err := a.fetchGitHubReleases(ctx, parsedURL.Owner, parsedURL.Repo, minAge, a.Now().UTC())
 	if err != nil {
 		return failCheck(err.Error())
 	}
 
 	sel := selectAutoUpdateCandidate(
 		ctx, releases, curPin.DownloadURL, parsedURL,
-		time.Duration(cfg.MinReleaseAgeHours)*time.Hour,
+		minAge,
 		a.Now().UTC(), rolledBack, a.fetchChecksumAssetSHA256,
 	)
 	if sel.Candidate == nil {
