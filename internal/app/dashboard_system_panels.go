@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -47,14 +46,19 @@ type systemPanels struct {
 	ServersSetAside    string
 	Changes            []changeView
 	ChangesUnavailable unavailablePart
-	// ChecklistItems are the setup items that need a person, of
-	// ChecklistTotal setup items. ChecklistLater is every item for later,
-	// when it happens, such as a drill or a new team member, which is never
-	// unfinished setup.
-	ChecklistItems       []checklistItemView
-	ChecklistTotal       int
-	ChecklistLater       []checklistItemView
-	ChecklistUnavailable unavailablePart
+	// ChecklistHasItems is true when the checklist parsed at least one item
+	// (distinguishing an empty or misspelled YAML mapping from a complete
+	// checklist). ChecklistOpenItems are the setup items needing a person
+	// (open, due again, or malformed), of ChecklistSetupTotal applicable
+	// setup items. ChecklistCustomChoices holds valid deviated items from
+	// both setup and later_when_it_happens. ChecklistLater holds valid
+	// applicable non-deviated later_when_it_happens items.
+	ChecklistHasItems      bool
+	ChecklistOpenItems     []checklistItemView
+	ChecklistSetupTotal    int
+	ChecklistCustomChoices []checklistItemView
+	ChecklistLater         []checklistItemView
+	ChecklistUnavailable   unavailablePart
 }
 
 // unavailablePart says why a part has nothing to show: Reason in one plain
@@ -150,52 +154,31 @@ func ServerAlertsURL(name string) string {
 	return "/alerts?q=" + url.QueryEscape(name)
 }
 
-// ChecklistDone counts the checklist's items that need nobody now.
-func (p systemPanels) ChecklistDone() int { return p.ChecklistTotal - len(p.ChecklistItems) }
+// ChecklistDone counts the applicable setup items that are settled
+// (done or deviated).
+func (p systemPanels) ChecklistDone() int { return p.ChecklistSetupTotal - len(p.ChecklistOpenItems) }
 
-// ChecklistDeviated counts the items done another way than the stack's.
-func (p systemPanels) ChecklistDeviated() int {
-	deviated := 0
-	for _, item := range p.ChecklistItems {
-		if item.Status == "Deviated" {
-			deviated++
-		}
-	}
-	return deviated
+// ChecklistComplete reports whether the checklist was read, contains at least
+// one item, and has no open, due-again, or malformed setup items.
+func (p systemPanels) ChecklistComplete() bool {
+	return p.ChecklistUnavailable.Reason == "" && p.ChecklistHasItems && len(p.ChecklistOpenItems) == 0
 }
 
-// checklistNext is the index of the item to do next: the first, in the
-// file's order, that is not done another way, or else the first; -1 when no
-// item needs a person.
-func (p systemPanels) checklistNext() int {
-	for index, item := range p.ChecklistItems {
-		if item.Status != "Deviated" {
-			return index
-		}
-	}
-	if len(p.ChecklistItems) == 0 {
-		return -1
-	}
-	return 0
-}
-
-// ChecklistNext is the item to do next, which the page shows; nil when no
-// item needs a person.
+// ChecklistNext is the first open setup item to do next, or nil when none
+// needs a person.
 func (p systemPanels) ChecklistNext() *checklistItemView {
-	if next := p.checklistNext(); next >= 0 {
-		return &p.ChecklistItems[next]
-	}
-	return nil
-}
-
-// ChecklistOthers are the other items that need a person, which the page
-// folds.
-func (p systemPanels) ChecklistOthers() []checklistItemView {
-	next := p.checklistNext()
-	if next < 0 {
+	if len(p.ChecklistOpenItems) == 0 {
 		return nil
 	}
-	return slices.Concat(p.ChecklistItems[:next], p.ChecklistItems[next+1:])
+	return &p.ChecklistOpenItems[0]
+}
+
+// ChecklistOthers are the remaining open setup items, which the page folds.
+func (p systemPanels) ChecklistOthers() []checklistItemView {
+	if len(p.ChecklistOpenItems) <= 1 {
+		return nil
+	}
+	return p.ChecklistOpenItems[1:]
 }
 
 // ChecklistLaterDueAgain counts the items for later whose verification is
@@ -209,10 +192,6 @@ func (p systemPanels) ChecklistLaterDueAgain() int {
 	}
 	return due
 }
-
-// ChecklistOpen counts the items still to do: open ones, done ones due to be
-// verified again, and ones MMHotline cannot read.
-func (p systemPanels) ChecklistOpen() int { return len(p.ChecklistItems) - p.ChecklistDeviated() }
 
 // systemPanelsCache holds the latest read; its lock also makes concurrent
 // viewers wait for one read rather than start one each.
@@ -294,19 +273,29 @@ func (a *App) readSystemsRepositoryPanels(ctx context.Context, now time.Time, pa
 		panels.ChecklistUnavailable = unavailablePart{cannotRead, err.Error() + "."}
 		return
 	}
-	var setup []checklistItem
-	for _, item := range all {
-		if item.Part != checklistPartLater {
-			setup = append(setup, item)
-			continue
-		}
-		view, _ := checklistItemViewAt(item, now)
-		if item.State == "open" {
-			view.Status = "When it happens"
-		}
-		panels.ChecklistLater = append(panels.ChecklistLater, view)
+	if len(all) == 0 {
+		return
 	}
-	panels.ChecklistItems, panels.ChecklistTotal = openChecklistItems(setup, now), len(setup)
+	panels.ChecklistHasItems = true
+	for _, item := range all {
+		view, bucket := classifyChecklistItem(item, now)
+		switch bucket {
+		case checklistBucketOpen:
+			panels.ChecklistOpenItems = append(panels.ChecklistOpenItems, view)
+			panels.ChecklistSetupTotal++
+		case checklistBucketDone:
+			panels.ChecklistSetupTotal++
+		case checklistBucketCustom:
+			panels.ChecklistCustomChoices = append(panels.ChecklistCustomChoices, view)
+			if item.Part != checklistPartLater {
+				panels.ChecklistSetupTotal++
+			}
+		case checklistBucketLater:
+			panels.ChecklistLater = append(panels.ChecklistLater, view)
+		case checklistBucketNotApplicable:
+			// Settled and omitted from the dashboard.
+		}
+	}
 }
 
 // The checklist's two parts. An item without part is a setup item, as every
@@ -371,69 +360,108 @@ func checklistItems(text []byte) ([]checklistItem, error) {
 	return items, nil
 }
 
-// openChecklistItems keeps the items that need a person, as
-// checklistItemViewAt judges each.
-func openChecklistItems(items []checklistItem, now time.Time) []checklistItemView {
-	var views []checklistItemView
-	for _, item := range items {
-		if view, needsPerson := checklistItemViewAt(item, now); needsPerson {
-			views = append(views, view)
-		}
-	}
-	return views
-}
+type checklistBucket int
 
-// checklistItemViewAt shows one item, and says whether it needs a person:
-// an open or deviated item, and a done one whose verified_at is older than
-// its verify_again_every, which counts as open again. An item whose state,
-// part, or times MMHotline cannot read needs a person too, with the reason,
-// so that a typing mistake never hides an item.
-func checklistItemViewAt(item checklistItem, now time.Time) (checklistItemView, bool) {
+const (
+	checklistBucketOpen checklistBucket = iota
+	checklistBucketDone
+	checklistBucketCustom
+	checklistBucketLater
+	checklistBucketNotApplicable
+)
+
+// classifyChecklistItem validates an item's part, state, and supplied times
+// before routing it to its dashboard section. Any malformed item surfaces in
+// checklistBucketOpen so a typing mistake never hides silently in a fold.
+func classifyChecklistItem(item checklistItem, now time.Time) (checklistItemView, checklistBucket) {
 	view := checklistItemView{Title: item.Title, ProtectsAgainst: item.ProtectsAgainst, Status: "Open"}
 	if view.Title == "" {
 		view.Title = item.ID
 	}
-	view.Question = "Explain checklist item '" + view.Title + "'"
+	itemRef := "'" + view.Title + "'"
 	if item.ID != "" {
-		view.Question += " (" + item.ID + " in " + checklistFileName + ")"
+		itemRef += " (" + item.ID + " in " + checklistFileName + ")"
 	}
-	view.Question += " of my system and what it protects against."
+	view.Question = "Explain checklist item " + itemRef + " of my system and what it protects against."
 	if item.Part != "" && item.Part != checklistPartSetup && item.Part != checklistPartLater {
 		view.Detail = fmt.Sprintf("The checklist item has part %q. A checklist item's part must be %s or %s.", item.Part, checklistPartSetup, checklistPartLater)
-		return view, true
+		return view, checklistBucketOpen
+	}
+	switch item.State {
+	case "open", "done", "deviated", "not_applicable":
+	default:
+		view.Detail = fmt.Sprintf("The checklist item has state %q. A checklist item must be open, done, deviated, or not_applicable.", item.State)
+		return view, checklistBucketOpen
+	}
+	var parsedVerifiedAt time.Time
+	if item.VerifiedAt != "" {
+		var err error
+		parsedVerifiedAt, err = time.Parse(time.RFC3339, item.VerifiedAt)
+		if err != nil {
+			if item.State == "done" && item.VerifyAgainEvery != "" {
+				view.Status = "Open again"
+			}
+			view.Detail = fmt.Sprintf("The checklist item has verified_at %q, which is not a time such as 2026-11-03T04:12:00Z. MMHotline cannot determine the last verification time.", item.VerifiedAt)
+			return view, checklistBucketOpen
+		}
+	}
+	if item.VerifyAgainEvery != "" {
+		if _, ok := addVerificationInterval(time.Unix(0, 0).UTC(), item.VerifyAgainEvery); !ok {
+			if item.State == "done" {
+				view.Status = "Open again"
+			}
+			view.Detail = fmt.Sprintf("The checklist item has verify_again_every %q, which is not an interval such as 7d or 6 months. MMHotline cannot determine the next verification time.", item.VerifyAgainEvery)
+			return view, checklistBucketOpen
+		}
 	}
 	switch item.State {
 	case "done":
-		view.Status = "Done"
-		if verifiedAt, err := time.Parse(time.RFC3339, item.VerifiedAt); err == nil {
+		if item.VerifyAgainEvery != "" {
+			verifiedAt, due, problem := verificationDue(item)
+			if problem != "" {
+				view.Status = "Open again"
+				view.Detail = problem
+				return view, checklistBucketOpen
+			}
+			if !now.Before(due) {
+				view.Status = "Open again"
+				view.LastVerifiedAt, view.DueAgainSince, view.VerifyAgainEvery = verifiedAt, due, item.VerifyAgainEvery
+				if item.Part == checklistPartLater {
+					return view, checklistBucketLater
+				}
+				return view, checklistBucketOpen
+			}
+			view.Status = "Done"
 			view.LastVerifiedAt = verifiedAt
+			if item.Part == checklistPartLater {
+				return view, checklistBucketLater
+			}
+			return view, checklistBucketDone
 		}
-		if item.VerifyAgainEvery == "" {
-			return view, false
+		view.Status = "Done"
+		view.LastVerifiedAt = parsedVerifiedAt
+		if item.Part == checklistPartLater {
+			return view, checklistBucketLater
 		}
-		verifiedAt, due, problem := verificationDue(item)
-		switch {
-		case problem != "":
-			view.Detail = problem
-		case now.Before(due):
-			return view, false
-		default:
-			view.LastVerifiedAt, view.DueAgainSince, view.VerifyAgainEvery = verifiedAt, due, item.VerifyAgainEvery
-		}
-		view.Status = "Open again"
+		return view, checklistBucketDone
 	case "deviated":
-		view.Status = "Deviated"
-		if item.Deviation != "" {
-			view.Detail = "Deviation: " + item.Deviation
-		}
-	case "open":
+		view.Status = ""
+		view.Detail = item.Deviation
+		view.ProtectsAgainst = ""
+		view.Question = "Explain our custom choice for checklist item " + itemRef + " and whether we should keep or change it."
+		return view, checklistBucketCustom
+	case "not_applicable":
+		return checklistItemView{}, checklistBucketNotApplicable
+	default: // "open"
 		if item.WaitsFor != "" {
 			view.Detail = "Waits for: " + item.WaitsFor
 		}
-	default:
-		view.Detail = fmt.Sprintf("The checklist item has state %q. A checklist item must be open, done, or deviated.", item.State)
+		if item.Part == checklistPartLater {
+			view.Status = "When it happens"
+			return view, checklistBucketLater
+		}
+		return view, checklistBucketOpen
 	}
-	return view, true
 }
 
 // verificationDue reads when a done item was last verified and when it is

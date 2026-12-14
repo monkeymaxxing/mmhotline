@@ -36,6 +36,18 @@ templ checklistItemBlock(frame pageFrame, item checklistItemView) {
 	</div>
 }
 
+// checklistCustomChoiceBlock is one intentional difference from the Stack's
+// default design, rendered neutrally inside the folded Custom choices section.
+templ checklistCustomChoiceBlock(item checklistItemView) {
+	<div class="todo">
+		<div class="row"><strong>{ item.Title }</strong></div>
+		if item.Detail != "" {
+			<p class="small muted">{ item.Detail }</p>
+		}
+		<p><button type="button" class="btn small" data-copy-question={ item.Question }>Copy a question for your coding agent</button> <span role="status" class="small"></span></p>
+	</div>
+}
+
 // serverFindingText renders a single check status that has no separate finding
 // identifier, such as root disk usage.
 templ serverFindingText(finding serverFindingView, clock func(time.Time) string) {
@@ -223,39 +235,41 @@ templ systemPanelsBody(frame pageFrame, panels systemPanels) {
 			</div>
 		</section>
 		<section id="system-checklist" data-live class="panel quiet col-side" aria-labelledby="checklist-heading">
-			<div class="panel-head"><h2 id="checklist-heading">Checklist</h2></div>
+			<div class="panel-head">
+				<h2 id="checklist-heading">Checklist</h2>
+				if panels.ChecklistComplete() {
+					<span class="tag ok">Complete</span>
+				}
+			</div>
 			<div class="panel-body">
 				if panels.ChecklistUnavailable.Reason != "" {
 					@unavailablePartLines(panels.ChecklistUnavailable)
+				} else if !panels.ChecklistHasItems {
+					<p class="small">The checklist lists no items.</p>
 				} else {
-					if panels.ChecklistTotal > 0 {
-						<div class="countdown">
-							<div class="row spread small">
-								<span>Setup: <strong>{ panels.ChecklistDone() } of { panels.ChecklistTotal }</strong> done</span><span class="faint">
-									if panels.ChecklistDeviated() > 0 {
-										{ panels.ChecklistOpen() } open · { panels.ChecklistDeviated() } done another way
-									} else {
-										{ panels.ChecklistOpen() } open
-									}
-								</span>
+					if panels.ChecklistComplete() {
+						<p class="small">Everything in setup is settled.</p>
+					} else {
+						if panels.ChecklistSetupTotal > 0 {
+							<div class="countdown">
+								<div class="row spread small">
+									<span>Setup: <strong>{ panels.ChecklistDone() } of { panels.ChecklistSetupTotal }</strong> done</span><span class="faint">{ len(panels.ChecklistOpenItems) } open</span>
+								</div>
+								<progress class="bar ok" value={ strconv.Itoa(panels.ChecklistDone()) } max={ strconv.Itoa(panels.ChecklistSetupTotal) } aria-hidden="true"></progress>
 							</div>
-							<progress class="bar ok" value={ strconv.Itoa(panels.ChecklistDone()) } max={ strconv.Itoa(panels.ChecklistTotal) } aria-hidden="true"></progress>
-						</div>
-					}
-					if next := panels.ChecklistNext(); next != nil {
-						<p class="faint small">Next:</p>
-						@checklistItemBlock(frame, *next)
-					}
-					if others := panels.ChecklistOthers(); len(others) > 0 {
-						<details class="fold">
-							<summary>Show { len(others) } more</summary>
-							for _, item := range others {
-								@checklistItemBlock(frame, item)
-							}
-						</details>
-					}
-					if len(panels.ChecklistItems) == 0 {
-						<p class="small">Every setup item is done, and none is due to be verified again.</p>
+						}
+						if next := panels.ChecklistNext(); next != nil {
+							<p class="faint small">Next:</p>
+							@checklistItemBlock(frame, *next)
+						}
+						if others := panels.ChecklistOthers(); len(others) > 0 {
+							<details class="fold">
+								<summary>Show { len(others) } more</summary>
+								for _, item := range others {
+									@checklistItemBlock(frame, item)
+								}
+							</details>
+						}
 					}
 					if len(panels.ChecklistLater) > 0 {
 						<details class="fold">
@@ -269,6 +283,15 @@ templ systemPanelsBody(frame pageFrame, panels systemPanels) {
 							<p class="small faint">Do each of these when its time comes, such as a new team member or a planned drill. None is unfinished setup.</p>
 							for _, item := range panels.ChecklistLater {
 								@checklistItemBlock(frame, item)
+							}
+						</details>
+					}
+					if len(panels.ChecklistCustomChoices) > 0 {
+						<details class="fold">
+							<summary>Custom choices: { countText(len(panels.ChecklistCustomChoices), "item", "items") }</summary>
+							<p class="small faint">Intentional differences from the Stack's default setup. None is unfinished work.</p>
+							for _, item := range panels.ChecklistCustomChoices {
+								@checklistCustomChoiceBlock(item)
 							}
 						</details>
 					}

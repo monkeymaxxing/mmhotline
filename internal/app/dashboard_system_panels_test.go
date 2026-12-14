@@ -222,24 +222,25 @@ func TestDashboardShowsServersChangesAndChecklist(t *testing.T) {
 	changes := liveSectionText(page, "system-changes")
 	pageInOrder(t, changes, "Recent changes to the systems repository", "Change number 10 · ", "Change number 2 · ", "Change number 1 · ")
 	checklist := liveSectionText(page, "system-checklist")
-	pageInOrder(t, checklist, "Checklist", "3 of 8 done", "4 open · 1 done another way",
+	pageInOrder(t, checklist, "Checklist", "4 of 8 done", "4 open",
 		"Next:", "A second app server, app002", "Open", "Waits for: the first paying customers, or a restore that takes longer than the business can stay down",
 		"Protects against: the site going down with app001", "Copy a question for your coding agent",
-		"Show 4 more",
-		"The app's Postgres driver finds the primary by itself", "Deviated", "Deviation: Node's pg driver can't, so the failover playbook rewrites the setting",
+		"Show 3 more",
 		"Backups restore, every week", "Open again", "Last verified 19 Oct 04:12; due again since 26 Oct 04:12 (every 7d).",
-		"Break-glass access, both ways in tested", "Open", `The checklist item has state "Done". A checklist item must be open, done, or deviated.`,
-		"Secret rotation", "Open again", `The checklist item has verify_again_every "7 fortnights", which is not an interval`)
-	if !strings.Contains(page, `data-copy-question="Explain checklist item 'The app's Postgres driver finds the primary by itself' (shop_database_driver_finds_the_primary in monkeymaxxing_stack_checklist.yml) of my system and what it protects against."`) {
-		t.Fatalf("the deviated item's question is missing:\n%s", page)
+		"Break-glass access, both ways in tested", "Open", `The checklist item has state "Done". A checklist item must be open, done, deviated, or not_applicable.`,
+		"Secret rotation", "Open again", `The checklist item has verify_again_every "7 fortnights", which is not an interval`,
+		"Custom choices: 1 item", "Intentional differences from the Stack's default setup. None is unfinished work.",
+		"The app's Postgres driver finds the primary by itself", "Node's pg driver can't, so the failover playbook rewrites the setting")
+	if !strings.Contains(page, `data-copy-question="Explain our custom choice for checklist item 'The app's Postgres driver finds the primary by itself' (shop_database_driver_finds_the_primary in monkeymaxxing_stack_checklist.yml) and whether we should keep or change it."`) {
+		t.Fatalf("the custom choice item's question is missing:\n%s", page)
 	}
-	for _, absent := range []string{"node group", "app_servers", "Describe the servers", "Refused change on origin only", "shop reads its settings", "The dashboard, and a weekly review", "People drills", "An outage of the whole location"} {
+	for _, absent := range []string{"node group", "app_servers", "Describe the servers", "Refused change on origin only", "shop reads its settings", "The dashboard, and a weekly review", "People drills", "An outage of the whole location", "Deviated", "Deviation:", "done another way"} {
 		if strings.Contains(page, absent) {
 			t.Fatalf("the dashboard shows %q:\n%s", absent, page)
 		}
 	}
 	if strings.Count(page, "Copy a question for your coding agent") != 5 {
-		t.Fatalf("one question for each of the 5 items:\n%s", page)
+		t.Fatalf("one question for each of the 5 shown items:\n%s", page)
 	}
 
 	// Pages that refresh share one read for 10 seconds.
@@ -500,11 +501,202 @@ apps:
 		"Onboard a new team member", "When it happens", "Waits for: a new team member",
 		"A restore drill", "Done", "Verified 1 Oct 00:00.",
 		"Rotate the keys", "Open again", "Last verified 1 Oct 00:00; due again since 8 Oct 00:00 (every 7d).")
-	for _, absent := range []string{"Every setup item is done", "Backups to a second provider", "Monitoring on every server", "shop reads its settings"} {
+	for _, absent := range []string{"Complete", "Everything in setup is settled.", "Backups to a second provider", "Monitoring on every server", "shop reads its settings"} {
 		if strings.Contains(checklist, absent) {
 			t.Fatalf("the checklist shows %q:\n%s", absent, checklist)
 		}
 	}
+}
+
+// Settled setup (done, deviated, and not_applicable) shows Complete with no
+// progress bar or Next card, hides not_applicable items completely, and folds
+// deviated items neutrally under Custom choices (covering both setup and later
+// items). Empty or misspelled checklists never claim Complete, and malformed
+// states or supplied timestamps always surface as open errors even on later
+// items.
+func TestDashboardChecklistCustomChoicesNotApplicableAndValidation(t *testing.T) {
+	parallelStartingProcesses(t)
+	now := time.Date(2026, 10, 27, 10, 0, 0, 0, time.UTC)
+
+	renderChecklist := func(t *testing.T, yamlBody string) (sectionHTML, sectionText, unfoldedText string) {
+		t.Helper()
+		a := foundationApp(t)
+		person := memberFixture(t, a, "dashboard@example.test")
+		a.Now = func() time.Time { return now }
+		systemsRepositoryCopy(t, a, map[string]string{checklistFileName: yamlBody})
+		page := dashboardPage(t, a, person.Principal.SignInEmailAddress)
+		start := strings.Index(page, `<section id="system-checklist"`)
+		end := strings.Index(page[start:], `</section>`)
+		if start < 0 || end < 0 {
+			t.Fatalf("missing system-checklist section in:\n%s", page)
+		}
+		sectionHTML = page[start : start+end+len("</section>")]
+		sectionText = liveSectionText(sectionHTML, "system-checklist")
+		unfoldedText = liveSectionText(foldedDetails.ReplaceAllString(sectionHTML, ""), "system-checklist")
+		return sectionHTML, sectionText, unfoldedText
+	}
+
+	t.Run("settled setup with custom choices, app later item, and not_applicable shows Complete calmly", func(t *testing.T) {
+		sectionHTML, sectionText, unfoldedText := renderChecklist(t, `apps:
+  shop:
+    items:
+      - id: shop_seed_command_fills_test_data
+        title: shop seed command fills test data
+        part: later_when_it_happens
+        state: open
+        waits_for: staging01
+items:
+  - id: desk_ready
+    title: Systems desk ready
+    part: setup
+    state: deviated
+    protects_against: copied laptop files granting production access
+    deviation: desk01 shares the Virginia region with production by choice.
+  - id: uploads_backup
+    title: Uploads copied every night
+    part: setup
+    state: not_applicable
+    reason: This site has no user uploads.
+  - id: backups_ok
+    title: Database backups run
+    part: setup
+    state: done
+    verified_at: 2026-10-01T00:00:00Z
+  - id: uploads_restore
+    title: Uploads copy keeps running
+    part: later_when_it_happens
+    state: not_applicable
+    reason: This site has no user uploads.
+  - id: weekly_maintenance
+    title: Automatic weekly maintenance
+    part: later_when_it_happens
+    state: deviated
+    deviation: The team runs reboots by hand during Friday windows.
+  - id: onboarding
+    title: Onboard a new person
+    part: later_when_it_happens
+    state: open
+    waits_for: a second team member
+`)
+		if !strings.Contains(sectionHTML, `<span class="tag ok">Complete</span>`) {
+			t.Fatalf("expected Complete tag:\n%s", sectionHTML)
+		}
+		if strings.Contains(sectionHTML, "<progress") {
+			t.Fatalf("complete setup should not render a progress bar:\n%s", sectionHTML)
+		}
+		if unfoldedText != "Checklist Complete Everything in setup is settled." {
+			t.Fatalf("unexpected unfolded checklist text: %q", unfoldedText)
+		}
+		pageInOrder(t, sectionText,
+			"Checklist", "Complete", "Everything in setup is settled.",
+			"Later, when it happens: 2 items",
+			"shop seed command fills test data", "When it happens", "Waits for: staging01",
+			"Onboard a new person", "When it happens",
+			"Custom choices: 2 items", "Intentional differences from the Stack's default setup. None is unfinished work.",
+			"Systems desk ready", "desk01 shares the Virginia region with production by choice.",
+			"Automatic weekly maintenance", "The team runs reboots by hand during Friday windows.")
+		for _, absent := range []string{"Next:", "Deviated", "Deviation:", "Protects against: copied laptop", "Uploads copied every night", "Uploads copy keeps running", "This site has no user uploads."} {
+			if strings.Contains(sectionText, absent) {
+				t.Fatalf("unexpected text %q in checklist:\n%s", absent, sectionText)
+			}
+		}
+	})
+
+	t.Run("in-progress setup excludes not_applicable from total and counts deviated as done", func(t *testing.T) {
+		sectionHTML, sectionText, _ := renderChecklist(t, `items:
+  - id: desk_ready
+    title: Systems desk ready
+    part: setup
+    state: deviated
+    deviation: desk01 shares Virginia by choice.
+  - id: uploads_backup
+    title: Uploads copied every night
+    part: setup
+    state: not_applicable
+    reason: No uploads.
+  - id: backups_ok
+    title: Database backups run
+    part: setup
+    state: done
+    verified_at: 2026-10-01T00:00:00Z
+  - id: alerts_tested
+    title: Alerts reach your phone
+    part: setup
+    state: open
+    waits_for: Pushover test
+`)
+		if strings.Contains(sectionHTML, `<span class="tag ok">Complete</span>`) {
+			t.Fatalf("in-progress setup must not show Complete:\n%s", sectionHTML)
+		}
+		pageInOrder(t, sectionText,
+			"Setup: 2 of 3 done", "1 open",
+			"Next:", "Alerts reach your phone", "Open", "Waits for: Pushover test",
+			"Custom choices: 1 item", "Systems desk ready", "desk01 shares Virginia by choice.")
+		for _, absent := range []string{"Uploads copied every night", "done another way", "Deviated"} {
+			if strings.Contains(sectionText, absent) {
+				t.Fatalf("unexpected text %q:\n%s", absent, sectionText)
+			}
+		}
+	})
+
+	t.Run("empty or misspelled checklist never shows Complete", func(t *testing.T) {
+		for _, yamlBody := range []string{"items: []\n", "itmes:\n  - id: one\n    title: One\n    state: open\n"} {
+			sectionHTML, sectionText, _ := renderChecklist(t, yamlBody)
+			if strings.Contains(sectionHTML, `<span class="tag ok">Complete</span>`) {
+				t.Fatalf("empty/misspelled checklist must not show Complete:\n%s", sectionHTML)
+			}
+			if !strings.Contains(sectionText, "The checklist lists no items.") {
+				t.Fatalf("expected empty checklist message:\n%s", sectionText)
+			}
+		}
+	})
+
+	t.Run("malformed later state and unreadable times across states surface as open errors", func(t *testing.T) {
+		sectionHTML, sectionText, _ := renderChecklist(t, `items:
+  - id: bad_later_state
+    title: Bad later state
+    part: later_when_it_happens
+    state: Done
+  - id: bad_verified_at
+    title: Bad verified timestamp
+    part: setup
+    state: done
+    verified_at: yesterday
+  - id: bad_not_applicable_time
+    title: Bad not_applicable timestamp
+    part: setup
+    state: not_applicable
+    verified_at: yesterday
+  - id: bad_deviated_interval
+    title: Bad deviated interval
+    part: setup
+    state: deviated
+    verify_again_every: 7m
+  - id: bad_later_open_time
+    title: Bad later open timestamp
+    part: later_when_it_happens
+    state: open
+    verified_at: soon
+  - id: omitted_verified_at
+    title: Omitted verified timestamp
+    part: setup
+    state: done
+`)
+		if strings.Contains(sectionHTML, `<span class="tag ok">Complete</span>`) {
+			t.Fatalf("malformed checklist must not show Complete:\n%s", sectionHTML)
+		}
+		pageInOrder(t, sectionText,
+			"Setup: 1 of 6 done", "5 open",
+			"Next:", "Bad later state", "Open", `The checklist item has state "Done". A checklist item must be open, done, deviated, or not_applicable.`,
+			"Show 4 more",
+			"Bad verified timestamp", "Open", `The checklist item has verified_at "yesterday", which is not a time such as 2026-11-03T04:12:00Z. MMHotline cannot determine the last verification time.`,
+			"Bad not_applicable timestamp", "Open", `The checklist item has verified_at "yesterday", which is not a time such as 2026-11-03T04:12:00Z. MMHotline cannot determine the last verification time.`,
+			"Bad deviated interval", "Open", `The checklist item has verify_again_every "7m", which is not an interval such as 7d or 6 months. MMHotline cannot determine the next verification time.`,
+			"Bad later open timestamp", "Open", `The checklist item has verified_at "soon", which is not a time such as 2026-11-03T04:12:00Z. MMHotline cannot determine the last verification time.`)
+		if strings.Contains(sectionText, "Omitted verified timestamp") {
+			t.Fatalf("valid done item without verified_at should stay settled:\n%s", sectionText)
+		}
+	})
 }
 
 // foldedDetails matches each folded section of a page, which holds the
@@ -562,7 +754,7 @@ func TestDashboardSaysWhatEachMissingSourceLacks(t *testing.T) {
 		}, []string{"Link the checklist", "MMHotline cannot read monkeymaxxing_stack_checklist.yml.", fold, "monkeymaxxing_stack_checklist.yml at commit ", "is not a regular file."}},
 		{"nothing open", func(t *testing.T, a *App) {
 			systemsRepositoryCopy(t, a, map[string]string{checklistFileName: "items:\n  - id: one\n    title: One\n    state: done\n    verified_at: 2026-10-01T00:00:00Z\n"})
-		}, []string{"1 of 1", "done", "0 open", "Every setup item is done, and none is due to be verified again."}},
+		}, []string{"Complete", "Everything in setup is settled."}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			a := foundationApp(t)

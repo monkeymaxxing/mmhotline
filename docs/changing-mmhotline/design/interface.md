@@ -421,53 +421,70 @@ Read `monkeymaxxing_stack_checklist.yml` at the root of the newest commit
 shown in Recent changes to the systems repository. The checklist has two
 parts: setup, which the team finishes before the system is handed over, and
 later, when it happens, such as a drill, a key rotation, or a new team
-member. Each item's `part` is `setup` or `later_when_it_happens`. An item
-without `part`, and every app's item, is a setup item.
+member. Each item's `part` is `setup` or `later_when_it_happens`, applying equally
+to top-level items and app items. An item without `part` defaults to
+`setup`.
 
-For the setup items, show "Setup: 3 of 8 done" with a progress bar, and
-counts of open items and items done another way (deviated). Below the
-counts, show the next setup item needing a person: the first non-deviated
-one, in checklist order. Fold all remaining setup items needing a person
-under "Show 4 more".
+Each item's `state` is `open`, `done`, `deviated` (an intentional custom
+choice that differs from the Stack's default setup), or `not_applicable`
+(does not apply to this system). Both `deviated` and `not_applicable` count
+as settled setup, never as unfinished work. `not_applicable` items are
+excluded from the setup total and hidden from the dashboard completely.
 
-Below them, fold every item for later under "Later, when it happens: 5
-items", adding "· 1 due to be verified again" when some are. Each item shows
-its status: "When it happens" for an open item, with "Waits for: …"; "Done",
-with "Verified 1 Oct 00:00." when `verified_at` reads; "Deviated"; or "Open
-again" when its verification is due. The items for later never count toward
-setup, never give the next step, and never keep setup from being done.
-Without this split, a team that finished setup would see a long open list
-of things that wait for their event, as if setup were unfinished. The
-Stack's checklist can move an item between the parts, such as
-`staging_server` for a team without a staging server, so MMHotline reads
-`part`, never the item's `id`.
+Every item's `part`, `state`, and supplied `verified_at` or
+`verify_again_every` are validated before routing into dashboard sections so
+a typing mistake never hides an item:
 
-The setup items needing a person are, in checklist order:
+- an `open` setup item needs a person, with "Waits for: {waits_for}";
+- a `done` setup item whose current time reaches or passes `verified_at`
+  plus `verify_again_every` needs a person as "Open again", with "Last
+  verified 19 Oct 04:12; due again since 26 Oct 04:12 (every 7d).";
+- any item MMHotline cannot read needs a person as open, with the reason —
+  across every `part` and `state`: a `state` other than `open`, `done`,
+  `deviated`, or `not_applicable`, a `part` other than `setup` or
+  `later_when_it_happens`, an unreadable non-empty `verified_at` on any
+  item, an unreadable `verify_again_every` on any item, or a missing
+  `verified_at` on a `done` item with `verify_again_every` (an omitted
+  `verified_at` without `verify_again_every` is allowed).
 
-- an `open` item, with "Waits for: {waits_for}";
-- a `deviated` item, with "Deviation: {deviation}";
-- a `done` item when the current time reaches or passes `verified_at` plus
-  `verify_again_every`,
-  as "Open again", with "Last verified 19 Oct 04:12; due again since 26 Oct
-  04:12 (every 7d).";
-- an item MMHotline cannot read, as open, with the reason: a state other than
-  `open`, `done`, or `deviated`, a `part` other than `setup` or
-  `later_when_it_happens`, or a `verified_at` or `verify_again_every` of a
-  done item that MMHotline cannot read. A typing mistake never hides an item:
-  an unknown `part` counts as a setup item that needs a person, rather than
-  going quietly into either part.
+When the checklist has at least one parsed item and no setup item needs a
+person, the panel header shows a green "Complete" badge, hides the progress
+bar and "Next:" card, and shows one calm line: "Everything in setup is
+settled." When the checklist parses zero items (such as an empty list or a
+misspelled top-level key), the header shows no "Complete" badge and the
+panel says "The checklist lists no items."
 
-The checklist gives the order for building the system, so the first open
-item is the next step. The remaining items needing a person stay one click
-away instead of filling a quiet panel. Each item shows its title, its status,
-"Protects against: …", and the button
-“Copy a question for your coding agent”, which copies “Explain checklist item
-'{title}' ({id} in monkeymaxxing_stack_checklist.yml) of my system and what it
-protects against.” and says “Copied. Paste it into your coding agent.” When
-the browser does not allow copying, the status line shows the question to
-copy by hand. The items for later have the same button. With no setup item
-needing a person, the part says “Every setup item is done, and none is due to
-be verified again.”
+While at least one setup item needs a person, show "Setup: 4 of 8 done" with
+a progress bar and the count of open items (`4 open`). Below the progress
+bar, show the next setup item needing a person (`Next:`), in checklist
+order, and fold the remaining ones under "Show 3 more". Each open or
+due-again item shows its title, its status, "Protects against: …", and the
+button “Copy a question for your coding agent”, which copies “Explain
+checklist item '{title}' ({id} in monkeymaxxing_stack_checklist.yml) of my
+system and what it protects against.” and says “Question copied. Paste the
+question into your coding agent.” When the browser does not allow copying,
+the status line shows the question to copy by hand.
+
+Below setup, fold valid applicable non-deviated items with
+`part: later_when_it_happens` under "Later, when it happens: 5 items",
+adding "· 1 due to be verified again" when some are. Each item shows its
+status: "When it happens" for an open item, with "Waits for: …"; "Done",
+with "Verified 1 Oct 00:00." when `verified_at` reads; or "Open again" when
+its verification is due. The items for later never count toward setup, never
+give the next step, and never keep setup from being complete. The Stack's
+checklist can move an item between the parts, such as `staging_server` for a
+team without a staging server, so MMHotline reads `part`, never the item's
+`id`.
+
+Below that, when any valid `deviated` item exists (in either `setup` or
+`later_when_it_happens`), fold them under "Custom choices: 1 item" with the
+line "Intentional differences from the Stack's default setup. None is
+unfinished work." Each custom choice renders neutrally: its title (with no
+"Deviated" tag), the plain-English text of `deviation` directly (with no
+"Deviation:" prefix and no "Protects against:" line), and “Copy a question
+for your coding agent”, which copies “Explain our custom choice for
+checklist item '{title}' ({id} in monkeymaxxing_stack_checklist.yml) and
+whether we should keep or change it.”
 
 The Monkeymaxxing Stack owns the checklist's format. MMHotline reads the
 top-level `items` list and each app's list, `apps.{app name}.items`, wherever

@@ -78,14 +78,18 @@ var checklistInterval = regexp.MustCompile(`^[0-9]+ ?(h|d|w|hours?|days?|weeks?|
 
 // FuzzChecklistYAML reads a fuzzed monkeymaxxing_stack_checklist.yml. A file
 // MMHotline cannot read gives no items. Each item is judged on its own. A
-// typing mistake never hides an item: only an item whose state is exactly
-// done is hidden, and one with verify_again_every only while its
-// verified_at is an RFC 3339 time and its interval reads
-// (docs/changing-mmhotline/design/interface.md#checklist). A shown item
+// typing mistake never hides an item: any invalid part, unknown state, or
+// unreadable supplied time lands in checklistBucketOpen
+// (docs/changing-mmhotline/design/interface.md#checklist). Every shown item
 // has a question that names it.
 func FuzzChecklistYAML(f *testing.F) {
 	f.Add([]byte(checklistFixture))
 	f.Add([]byte("items:\n  - id: a\n    state: done\n    verified_at: 2026-10-19T04:12:00Z\n    verify_again_every: 7 m\n"))
+	f.Add([]byte("items:\n  - id: b\n    state: not_applicable\n    reason: none\n"))
+	f.Add([]byte("items:\n  - id: b_bad\n    state: not_applicable\n    verified_at: yesterday\n"))
+	f.Add([]byte("items:\n  - id: c\n    part: later_when_it_happens\n    state: Done\n"))
+	f.Add([]byte("items:\n  - id: d\n    state: done\n    verified_at: yesterday\n"))
+	f.Add([]byte("items:\n  - id: e\n    state: deviated\n    verify_again_every: 7m\n"))
 	f.Add([]byte("apps: [shop]\n"))
 	f.Add([]byte("- not a mapping\n"))
 	f.Add([]byte("items: &a [*a]\n"))
@@ -98,27 +102,61 @@ func FuzzChecklistYAML(f *testing.F) {
 			}
 			return
 		}
-		shown := 0
 		for _, item := range items {
-			views := openChecklistItems([]checklistItem{item}, now)
-			switch {
-			case len(views) > 1:
-				t.Fatalf("one item gave %d views", len(views))
-			case len(views) == 1:
-				shown++
-				if !strings.Contains(views[0].Question, "'"+views[0].Title+"'") || (item.Title != "" || item.ID != "") && views[0].Title == "" {
-					t.Fatalf("the item %+v is shown as %+v", item, views[0])
+			view, bucket := classifyChecklistItem(item, now)
+			validPart := item.Part == "" || item.Part == checklistPartSetup || item.Part == checklistPartLater
+			if bucket != checklistBucketOpen {
+				if item.VerifiedAt != "" {
+					if _, err := time.Parse(time.RFC3339, item.VerifiedAt); err != nil {
+						t.Fatalf("the item %+v left open though verified_at does not read", item)
+					}
 				}
-			case item.State != "done":
-				t.Fatalf("the item %+v with the state %q is hidden", item, item.State)
-			case item.VerifyAgainEvery != "":
-				if _, err := time.Parse(time.RFC3339, item.VerifiedAt); err != nil || !checklistInterval.MatchString(strings.TrimSpace(item.VerifyAgainEvery)) {
-					t.Fatalf("the done item %+v is hidden though its times do not read", item)
+				if item.VerifyAgainEvery != "" {
+					if !checklistInterval.MatchString(strings.TrimSpace(item.VerifyAgainEvery)) {
+						t.Fatalf("the item %+v left open though verify_again_every does not read", item)
+					}
 				}
 			}
-		}
-		if all := openChecklistItems(items, now); len(all) != shown {
-			t.Fatalf("%d items shown together, %d one by one", len(all), shown)
+			switch bucket {
+			case checklistBucketOpen:
+				if !strings.Contains(view.Question, "'"+view.Title+"'") || (item.Title != "" || item.ID != "") && view.Title == "" {
+					t.Fatalf("the open item %+v is shown as %+v", item, view)
+				}
+			case checklistBucketCustom:
+				if !validPart || item.State != "deviated" {
+					t.Fatalf("the item %+v landed in custom choices", item)
+				}
+				if !strings.Contains(view.Question, "'"+view.Title+"'") || (item.Title != "" || item.ID != "") && view.Title == "" {
+					t.Fatalf("the custom choice %+v is shown as %+v", item, view)
+				}
+			case checklistBucketLater:
+				if item.Part != checklistPartLater || (item.State != "open" && item.State != "done") {
+					t.Fatalf("the item %+v landed in later", item)
+				}
+				if item.State == "done" && item.VerifyAgainEvery != "" {
+					if _, err := time.Parse(time.RFC3339, item.VerifiedAt); err != nil {
+						t.Fatalf("the recurring done later item %+v has no valid verified_at", item)
+					}
+				}
+				if !strings.Contains(view.Question, "'"+view.Title+"'") || (item.Title != "" || item.ID != "") && view.Title == "" {
+					t.Fatalf("the later item %+v is shown as %+v", item, view)
+				}
+			case checklistBucketDone:
+				if !validPart || item.Part == checklistPartLater || item.State != "done" {
+					t.Fatalf("the item %+v was hidden as done", item)
+				}
+				if item.VerifyAgainEvery != "" {
+					if _, err := time.Parse(time.RFC3339, item.VerifiedAt); err != nil {
+						t.Fatalf("the recurring done item %+v is hidden without valid verified_at", item)
+					}
+				}
+			case checklistBucketNotApplicable:
+				if !validPart || item.State != "not_applicable" {
+					t.Fatalf("the item %+v was hidden as not_applicable", item)
+				}
+			default:
+				t.Fatalf("unexpected bucket %v for %+v", bucket, item)
+			}
 		}
 	})
 }
