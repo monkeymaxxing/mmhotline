@@ -209,7 +209,7 @@ deploy tool can run the install on every deploy.
 
 ## Build from source
 
-Build on the server, with [Go 1.27.4](https://go.dev/dl/) and Git
+Build on the server, with [Go 1.27.5](https://go.dev/dl/) and Git
 installed; `go.mod` selects that Go toolchain. No C compiler is needed.
 
 ```sh

@@ -1,0 +1,36 @@
+name: Weekly dependency vulnerability check
+
+# The check runs every Monday, so an advisory published after a change still
+# fails a run, and GitHub emails the repository's maintainers about the failure.
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  dependency-vulnerabilities:
+    name: Check the dependencies for vulnerabilities
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4dc6199c7b1a012772edbd06daecab0f50c9053c # v6.1.0
+        env:
+          GOTOOLCHAIN: auto # Read the toolchain directive, even if the runner sets local.
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Run govulncheck with the pinned Go toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain=$(go env GOVERSION)
+          tool_dir=$(mktemp -d)
+          trap 'rm -rf "$tool_dir"' EXIT
+          GOBIN="$tool_dir" GOTOOLCHAIN="$toolchain" GOWORK=off go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+          GOOS=linux CGO_ENABLED=0 GOTOOLCHAIN="$toolchain" GOWORK=off "$tool_dir/govulncheck" ./...

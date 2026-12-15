@@ -48,7 +48,7 @@ examples with their implementation.
 
 ## Build and test commands
 
-The module pins Go 1.27.0 with toolchain Go 1.27.4. Run the formatting, vet,
+The module pins Go 1.27.0 with toolchain Go 1.27.5. Run the formatting, vet,
 test, and build commands below from the repository root:
 
 ```sh

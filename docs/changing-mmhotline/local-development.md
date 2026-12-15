@@ -29,7 +29,7 @@ Full sandbox protection needs Linux.
 On Linux, open a root shell with `sudo -s` first. Use a root shell in each
 terminal for MMHotline or fake sending service commands.
 
-Use Go 1.27.4, selected by `go.mod`. No C compiler is needed.
+Use Go 1.27.5, selected by `go.mod`. No C compiler is needed.
 From the repository root on your development computer, build the application:
 
 ```sh
