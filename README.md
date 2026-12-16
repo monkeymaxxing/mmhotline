@@ -4,7 +4,7 @@
 
 **Self-hosted on-call alerting ($0/seat): wake-up calls, backup escalation, and 3 AM AI alert triage.**
 
-MMHotline gets an urgent alert to a person who can act on it. Your tools
+MMHotline is Monkeymaxxing's self-hosted on-call alerting tool. It gets an urgent alert to a person who can act on it. Your tools
 send their alerts to MMHotline. MMHotline works out who is on call and
 contacts that person on their phone. If the person does not answer,
 MMHotline contacts the backup, and then everyone else who is available.
