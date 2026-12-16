@@ -640,6 +640,10 @@ one SQLite database file on the server.
 
 ## Contributing
 
+Every release is CI-gated (`.github/workflows/release.yml` refuses to publish
+unless all tests pass), and an automated weekly workflow checks dependencies
+and the Go toolchain for known vulnerabilities.
+
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to report a bug or propose a
 change. [AGENTS.md](AGENTS.md) is the starting point for changing MMHotline
 itself. It links the [design plan](docs/changing-mmhotline/design/README.md), the

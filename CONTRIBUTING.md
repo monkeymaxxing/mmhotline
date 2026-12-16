@@ -34,8 +34,9 @@ report, and they answer in the private security report on GitHub.
 
 ## A pull request is a proposal
 
-MMHotline's maintainers write every change that lands in MMHotline.
-MMHotline's maintainers do not merge code from outside the project.
+Like SQLite, MMHotline follows an **open-source, closed-commit** model ("open
+source, not open contribution"): MMHotline's maintainers write every change
+that lands in MMHotline and do not merge code from outside the project.
 MMHotline decides whether an urgent alert reaches a person, so the origin
 of every line is known. No code arrives from a source whose license,
 authorship, or tools the project cannot check.
