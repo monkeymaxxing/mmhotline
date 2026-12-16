@@ -96,7 +96,9 @@ or `0.1.0-rc.1`. The example uses Git tag `v0.1.0` for release `0.1.0`.
 `--commit` names the commit, by tag or hash.
 On GitHub, pushing a tag such as `v0.1.0` runs
 [`.github/workflows/release.yml`](../../../.github/workflows/release.yml):
-it refuses the development version that `cmd/mmhotline/main.go` names,
+it runs [`.github/workflows/checks.yml`](../../../.github/workflows/checks.yml)
+first and stops if any test or check fails; once every check passes, it
+refuses the development version that `cmd/mmhotline/main.go` names,
 builds the archives with this script from the tagged commit, checks them
 against `SHA256SUMS`, attests where each archive was built, and attaches
 the archives and `SHA256SUMS` to a GitHub release of the tag. A version

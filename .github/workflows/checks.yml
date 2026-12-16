@@ -2,7 +2,9 @@ name: Tests and release builds
 
 on:
   push:
+    branches: ['**']
   pull_request:
+  workflow_call:
 
 permissions: {}
 
