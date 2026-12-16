@@ -2,7 +2,7 @@
 
 # MMHotline
 
-**Agent-first on-call alerting, maxxed for monkey/human understanding.**
+**Self-hosted on-call alerting ($0/seat): wake-up calls, backup escalation, and 3 AM AI alert triage.**
 
 MMHotline gets an urgent alert to a person who can act on it. Your tools
 send their alerts to MMHotline. MMHotline works out who is on call and
@@ -48,7 +48,8 @@ simple server systems.
 | [MMWatchdog](https://github.com/monkeymaxxing/mmwatchdog) | Watches your servers, restarts what fails, and alerts you |
 | **MMHotline** (this tool) | Gets each urgent alert to the person on call, and can let your coding agent investigate first |
 | [doubleshell](https://github.com/monkeymaxxing/doubleshell) | Carries SSH over WireGuard so you can close port 22 to the internet without a laptop VPN |
-| [Monkeymaxxing Stack](https://github.com/monkeymaxxing/monkeymaxxing-stack) | Instructions for your coding agent that build and run a whole production system with the tools above |
+| [Monkeymaxxing Stack](https://github.com/monkeymaxxing/monkeymaxxing-stack) | Open-source server systems framework run by your coding agent - 1 server ($6/mo) to thousands |
+| [Monkeymaxxing Recipes](https://github.com/monkeymaxxing/monkeymaxxing-recipes) | Cookbook of add-on services, framework guides, platform migrations, and provider guides for the Stack |
 
 You don't need any of the other tools to use MMHotline. Any tool that can send a
 signed HTTP request can send alerts to MMHotline. MMWatchdog has built-in support for sending alerts to MMHotline: give it MMHotline's alert intake address, the alert source ID, and the signing secret.
